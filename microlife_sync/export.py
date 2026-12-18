@@ -27,6 +27,7 @@ COLUMNS: tuple[str, ...] = (
     "pulse",
     "afib",
     "ihb",
+    "mam",
     "flag",
     "layout",
     "raw_hex",

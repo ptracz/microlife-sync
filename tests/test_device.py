@@ -2,10 +2,13 @@
 
 ``Session`` is exercised against ``FakeClient`` (no BLE stack), so framing,
 merged/split notifications, timeouts and the full command order are covered
-deterministically. The thin ``BleakDevice`` radio layer is verified in Phase 0.
+deterministically. ``BleakDevice``'s retry/backoff loop and the connect glue
+(``_verify_service``, ``_safe_disconnect``) are covered with scripted fakes too;
+only the real radio calls remain for the Phase 0 live verification.
 """
 
 import asyncio
+from collections.abc import Sequence
 from datetime import datetime
 
 import pytest
@@ -19,6 +22,7 @@ from helpers import (
     ack_frame,
     bp3gy_frame,
     bp3gy_record,
+    empty_report,
     response_frame,
     user_id_frame,
 )
@@ -31,9 +35,12 @@ from microlife_sync.device import (
     DeviceTimeoutError,
     DiscoveredDevice,
     Session,
+    SyncResult,
     UnsupportedServiceError,
     _is_user_id_response,
     _retryable,
+    _safe_disconnect,
+    _verify_service,
     is_busy_error,
     matches_device,
 )
@@ -143,6 +150,18 @@ async def test_session_set_clock_timeout() -> None:
     assert client.writes == [cmd_set_clock(DEFAULT_WHEN)]
 
 
+async def test_session_write_hang_times_out() -> None:
+    class HangingClient(FakeClient):
+        async def write_gatt_char(
+            self, _char_specifier: str, data: bytes, response: bool | None = None
+        ) -> None:
+            await asyncio.sleep(3600)  # monitor vanished mid-write; bleak would hang
+
+    session = Session(HangingClient(), scan_cfg=QUICK_TIMEOUT)
+    with pytest.raises(DeviceTimeoutError, match="did not accept a write"):
+        await session.set_clock(DEFAULT_WHEN)
+
+
 # --- Session: measurement download ----------------------------------------------------------
 
 
@@ -250,18 +269,22 @@ async def test_session_get_measurements_warns_on_incomplete(
 # --- Session: user ids and teardown ------------------------------------------------------------
 
 
-async def test_session_get_user_ids() -> None:
+async def test_session_get_user_ids(caplog: pytest.LogCaptureFixture) -> None:
     client = FakeClient()
     session = Session(client, scan_cfg=FAST)
     await session.subscribe()
     task = asyncio.create_task(session.get_user_ids())
     await client.wait_for_writes(1)
     client.deliver(user_id_frame(2, b"Eva", b"Adam"))
-    ids = await asyncio.wait_for(task, timeout=3)
+    with caplog.at_level("INFO", logger="microlife_sync.device"):
+        ids = await asyncio.wait_for(task, timeout=3)
     assert ids is not None
     assert ids.selected_slot == 2
     assert ids.names == {1: "Eva", 2: "Adam"}
     assert client.writes == [cmd_get_user_id()]
+    # the decoded names are logged so they are visible in the sync output
+    assert "slot 2" in caplog.text
+    assert "Eva" in caplog.text and "Adam" in caplog.text
 
 
 async def test_session_get_user_ids_timeout_returns_none(
@@ -341,3 +364,116 @@ def test_discovered_device_defaults() -> None:
     dev = DiscoveredDevice(address="AA:BB")
     assert dev.name is None and dev.rssi is None
     assert TEST_DEVICE.address == "AA:BB:CC:DD:EE:FF"
+
+
+# --- BleakDevice: retry/backoff loop (scripted, no radio) -----------------------------------
+
+
+class _ScriptedSync(BleakDevice):
+    """``BleakDevice`` whose ``_sync_once`` replays scripted outcomes instead of BLE."""
+
+    def __init__(self, outcomes: Sequence[SyncResult | BaseException]) -> None:
+        # Tiny backoff_max keeps the exponential waits at ~0s while still
+        # exercising tenacity's before_sleep/retry machinery for real.
+        super().__init__(DeviceConfig(), ScanConfig(retry_attempts=3, backoff_max=0.01))
+        self._outcomes = list(outcomes)
+        self.calls = 0
+
+    async def _sync_once(self, _device: DiscoveredDevice) -> SyncResult:
+        self.calls += 1
+        outcome = self._outcomes.pop(0)
+        if isinstance(outcome, BaseException):
+            raise outcome
+        return outcome
+
+
+def _result() -> SyncResult:
+    return SyncResult(TEST_DEVICE, empty_report(), None)
+
+
+async def test_sync_returns_first_attempt_result() -> None:
+    device = _ScriptedSync([_result()])
+    result = await device.sync(TEST_DEVICE)
+    assert device.calls == 1
+    assert result.user_ids is None
+
+
+async def test_sync_retries_transient_failure_then_succeeds(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    device = _ScriptedSync([DeviceTimeoutError("monitor vanished"), _result()])
+    with caplog.at_level("WARNING", logger="microlife_sync.device"):
+        await device.sync(TEST_DEVICE)
+    assert device.calls == 2
+    assert "sync attempt 1 failed" in caplog.text
+
+
+async def test_sync_reraises_last_failure_after_exhausting_attempts() -> None:
+    device = _ScriptedSync(
+        [DeviceTimeoutError("first"), DeviceTimeoutError("second"), DeviceTimeoutError("third")]
+    )
+    with pytest.raises(DeviceTimeoutError, match="third"):
+        await device.sync(TEST_DEVICE)
+    assert device.calls == 3
+
+
+@pytest.mark.parametrize(
+    "error",
+    [DeviceBusyError("phone holds it"), ProtocolError("bad frame")],
+)
+async def test_sync_does_not_retry_non_retryable_errors(error: BaseException) -> None:
+    device = _ScriptedSync([error])
+    with pytest.raises(type(error)):
+        await device.sync(TEST_DEVICE)
+    assert device.calls == 1
+
+
+# --- connect glue: service verification and teardown ----------------------------------------
+
+
+class _FakeService:
+    def __init__(self, uuid: str) -> None:
+        self.uuid = uuid
+
+
+class _FakeServicesClient:
+    """Just enough of ``BleakClient`` for :func:`_verify_service`."""
+
+    def __init__(self, uuids: Sequence[str]) -> None:
+        self.services = [_FakeService(uuid) for uuid in uuids]
+
+
+class _FakeLink:
+    """Just enough of ``BleakClient`` for :func:`_safe_disconnect`."""
+
+    def __init__(self, connected: bool) -> None:
+        self.is_connected = connected
+        self.disconnects = 0
+
+    async def disconnect(self) -> None:
+        self.disconnects += 1
+        self.is_connected = False
+
+
+def test_verify_service_accepts_present_service() -> None:
+    _verify_service(_FakeServicesClient([SERVICE_UUID]), SERVICE_UUID)
+    _verify_service(_FakeServicesClient([SERVICE_UUID.upper()]), SERVICE_UUID)
+
+
+def test_verify_service_rejects_missing_service() -> None:
+    client = _FakeServicesClient(["0000180d-0000-1000-8000-00805f9b34fb"])
+    with pytest.raises(UnsupportedServiceError, match="not present"):
+        _verify_service(client, SERVICE_UUID)
+
+
+async def test_safe_disconnect_disconnects_connected_client() -> None:
+    client = _FakeLink(connected=True)
+    await _safe_disconnect(client)
+    assert client.disconnects == 1
+    assert client.is_connected is False
+
+
+async def test_safe_disconnect_skips_idle_client() -> None:
+    client = _FakeLink(connected=False)
+    await _safe_disconnect(client)
+    assert client.disconnects == 0

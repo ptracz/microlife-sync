@@ -80,12 +80,19 @@ def test_measurement_payload_fields() -> None:
         "pulse": 72,
         "afib": None,
         "ihb": None,
+        "mam": None,
         "flag": 0x80,
         "layout": "a6",
         "raw_hex": m.raw.hex(),
         "synced_at": "2026-01-01T00:00:00+00:00",
     }
     json.dumps(payload)  # must be serializable
+
+
+def test_measurement_payload_symbol_passthrough() -> None:
+    m = make_measurement(140, 92, 79, DEFAULT_WHEN, flag=0xF8, mam=True, afib=True, ihb=True)
+    payload = measurement_payload(m, device_mac="AA")
+    assert (payload["afib"], payload["ihb"], payload["mam"]) == (True, True, True)
 
 
 def test_measurement_payload_slot_argument_wins() -> None:

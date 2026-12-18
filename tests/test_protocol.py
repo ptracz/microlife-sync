@@ -24,6 +24,7 @@ from microlife_sync.protocol import (
     MAX_WRITE_LEN,
     FrameParser,
     Measurement,
+    MeasurementsReport,
     ProtocolError,
     RecordLayout,
     build_command,
@@ -53,8 +54,9 @@ def test_checksum_is_byte_sum_mod_256() -> None:
 
 
 def test_cmd_get_measurements_ground_truth() -> None:
-    # Vector published by both reference implementations:
-    # header + command(0x00) + args(00*6, FD) + checksum(0x52).
+    # Vector published by both reference implementations and byte-identical to
+    # Microlife's SDK "4G" readAllHistory frame: header + command(0x00) +
+    # reserved(00*6) + user selector(0xFD = "Current User") + checksum(0x52).
     assert cmd_get_measurements() == bytes.fromhex("4dff000900000000000000fd52")
 
 
@@ -206,6 +208,9 @@ def test_parse_a6_frame_preserves_flag_bit() -> None:
     report = parse_a6_frame(a6_frame([rec]))
     assert report.measurements[0].flag == 0x80
     assert report.measurements[0].measured_at == DEFAULT_WHEN
+    # a6 flag-bit semantics are still unconfirmed - decoded symbols stay None
+    m = report.measurements[0]
+    assert (m.mam, m.afib, m.ihb) == (None, None, None)
 
 
 def test_parse_a6_frame_counts_invalid_records() -> None:
@@ -242,15 +247,61 @@ def test_parse_bp3gy_frame_round_trip() -> None:
     rec2 = bp3gy_record(118, 76, 65, datetime(2024, 1, 2, 3, 4))
     report = parse_bp3gy_frame(bp3gy_frame([rec1, rec2]))
     assert report.layout is RecordLayout.BP3GY
-    assert report.reported_count is None
+    assert report.reported_count == 2  # history measurement number, frame index 7
     assert report.complete is True
     assert report.invalid_records == 0
     (m1, m2) = report.measurements
     assert (m1.systolic, m1.diastolic, m1.pulse) == (120, 80, 70)
     assert m1.measured_at == datetime(2026, 3, 15, 9, 30)
-    assert m1.raw == rec1[:8]  # the 2 trailing bytes are not part of the record
-    assert m1.flag is None
+    assert m1.raw == rec1[:9]  # 8 data bytes + flag; the trailing pad byte is dropped
+    assert m1.flag == 0xAA  # the 9th record byte, preserved verbatim
+    # 0xAA = bit 7 cuffokr + bit 5 AFIB + bit 3 (MAM level 1) set
+    assert (m1.mam, m1.afib, m1.ihb) == (True, True, False)
     assert m2.measured_at == datetime(2024, 1, 2, 3, 4)
+    assert m2.flag == 0
+    assert (m2.mam, m2.afib, m2.ihb) == (False, False, False)
+    assert m1.user_slot == 2  # decoded from the preamble slot byte
+    assert m2.user_slot == 2
+
+
+def test_parse_bp3gy_frame_decodes_history_number() -> None:
+    report = parse_bp3gy_frame(bp3gy_frame([bp3gy_record()], count=200))
+    assert report.reported_count == 200
+    assert report.complete is False  # device claims 200 records, only 1 decoded
+
+
+def test_parse_bp3gy_frame_count_ignores_other_preamble_bytes() -> None:
+    # The count is the history measurement number at frame index 7, even when
+    # the mode / "current" count bytes are nonzero (a 4-byte read would be off).
+    payload = bytes([0x00, 0x3A, 0x01, 0x09, 0x02, 0x00]) + bytes(32)
+    frame = response_frame(payload + bp3gy_record())
+    report = parse_bp3gy_frame(frame)
+    assert report.reported_count == 9
+    assert len(report.measurements) == 1
+
+
+def test_parse_bp3gy_frame_ignores_implausible_slot() -> None:
+    report = parse_bp3gy_frame(bp3gy_frame([bp3gy_record()], slot=0))
+    assert report.measurements[0].user_slot is None
+
+
+def test_parse_bp3gy_frame_decodes_memory_recall_symbols() -> None:
+    # Flag bytes from the live capture, matched against the symbols the monitor
+    # showed next to each reading in memory recall (December 2026) and confirmed
+    # against Microlife's SDK: bit 7 cuffokr, bit 6 IHB, bit 5 AFIB, bits 4-3
+    # the MAM level (any nonzero level = MAM reading).
+    cases = [
+        (0x80, False, False, False),  # cuffokr only - no symbols
+        (0xC0, False, False, True),  # IHB only
+        (0x98, True, False, False),  # MAM level 3
+        (0xD8, True, False, True),  # MAM + IHB
+        (0xF8, True, True, True),  # MAM + AFIB + IHB
+        (0x88, True, False, False),  # MAM level 1 (bit 3 alone)
+    ]
+    for flag, mam, afib, ihb in cases:
+        rec = bp3gy_record(trailing=bytes([flag, 0]))
+        (m,) = parse_bp3gy_frame(bp3gy_frame([rec])).measurements
+        assert (m.flag, m.mam, m.afib, m.ihb) == (flag, mam, afib, ihb)
 
 
 def test_parse_bp3gy_frame_counts_invalid_records() -> None:
@@ -331,7 +382,13 @@ def test_merge_reports_concatenates_pages() -> None:
 
 
 def test_merge_reports_takes_first_known_count() -> None:
-    bp = parse_bp3gy_frame(bp3gy_frame([bp3gy_record()]))  # reported_count None
+    bp = MeasurementsReport(  # a layout without a usable count field
+        layout=RecordLayout.BP3GY,
+        reported_count=None,
+        measurements=[],
+        invalid_records=0,
+        raw_frames=[],
+    )
     a6 = parse_a6_frame(a6_frame([a6_record()], count=7))
     merged = merge_reports([bp, a6])
     assert merged.reported_count == 7

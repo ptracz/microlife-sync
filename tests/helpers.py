@@ -69,7 +69,11 @@ def bp3gy_record(
     when: datetime = DEFAULT_WHEN,
     trailing: bytes = b"\x00\x00",
 ) -> bytes:
-    """One 10-byte ``bp3gy`` record (8 data bytes + 2 trailing)."""
+    """One 10-byte ``bp3gy`` record: 8 data bytes, a flag byte, a trailing zero.
+
+    ``trailing`` fills the last two record bytes (flag + pad); the default keeps
+    both zero.
+    """
     data = [
         systolic,
         diastolic,
@@ -83,9 +87,19 @@ def bp3gy_record(
     return bytes(data) + trailing
 
 
-def bp3gy_frame(records: Sequence[bytes]) -> bytes:
-    """A measurements response in the ``bp3gy`` layout (38-byte preamble, 10-byte stride)."""
-    return response_frame(bytes(38) + b"".join(records))
+def bp3gy_frame(records: Sequence[bytes], *, count: int | None = None, slot: int = 2) -> bytes:
+    """A measurements response in the ``bp3gy`` layout (38-byte preamble, 10-byte stride).
+
+    The preamble mirrors the live capture and Microlife's SDK: command echo 0x00
+    at frame index 4, mode and "current" measurement count zero (indices 5-6),
+    the history measurement number (record count) at index 7 and the selected
+    user slot at index 8.
+    """
+    reported = len(records) if count is None else count
+    preamble = bytearray(38)
+    preamble[3] = reported
+    preamble[4] = slot
+    return response_frame(bytes(preamble) + b"".join(records))
 
 
 def user_id_frame(slot: int = 1, name1: bytes = b"Anna", name2: bytes = b"Bob") -> bytes:
@@ -110,6 +124,9 @@ def make_measurement(
     raw: bytes | None = None,
     layout: RecordLayout = RecordLayout.A6,
     flag: int | None = None,
+    mam: bool | None = None,
+    afib: bool | None = None,
+    ihb: bool | None = None,
     user_slot: int | None = None,
 ) -> Measurement:
     default_raw = a6_record(systolic, diastolic, pulse, when) if when else b"\x00" * 7
@@ -121,6 +138,9 @@ def make_measurement(
         raw=raw if raw is not None else default_raw,
         layout=layout,
         flag=flag,
+        mam=mam,
+        afib=afib,
+        ihb=ihb,
         user_slot=user_slot,
     )
 

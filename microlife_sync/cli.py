@@ -19,6 +19,7 @@ import asyncio
 import contextlib
 import logging
 import signal
+import sqlite3
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -138,6 +139,14 @@ async def _cmd_daemon(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _symbols(row: sqlite3.Row) -> str:
+    """MAM/AFIB/IHB markers from the decoded symbol columns."""
+    marks = [
+        name for name, column in (("MAM", "mam"), ("AFIB", "afib"), ("IHB", "ihb")) if row[column]
+    ]
+    return "+".join(marks) or "-"
+
+
 def _cmd_list(args: argparse.Namespace, config: AppConfig) -> int:
     with Store(config.storage.db_path) as store:
         rows = store.recent(max(1, args.last))
@@ -146,14 +155,14 @@ def _cmd_list(args: argparse.Namespace, config: AppConfig) -> int:
             return 0
         print(
             f"{'measured_at':<17} {'sys':>4} {'dia':>4} {'pulse':>5} "
-            f"{'user':>4} {'flag':>4}  device"
+            f"{'user':>4} {'flag':>4}  {'symbols':<12} device"
         )
         for row in rows:
             print(
                 f"{row['measured_at'] or '?':<17} {row['systolic']:>4} {row['diastolic']:>4} "
                 f"{row['pulse']:>5} {row['user_slot'] or '-':>4} "
                 f"{('-' if row['flag'] is None else hex(row['flag'])):>4}  "
-                f"{row['device_name'] or row['device_mac']}"
+                f"{_symbols(row):<12} {row['device_name'] or row['device_mac']}"
             )
     return 0
 

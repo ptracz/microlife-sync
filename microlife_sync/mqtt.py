@@ -40,8 +40,9 @@ def measurement_payload(
         "systolic": measurement.systolic,
         "diastolic": measurement.diastolic,
         "pulse": measurement.pulse,
-        "afib": None,  # decoded once flag semantics are confirmed (Phase 4)
-        "ihb": None,
+        "afib": measurement.afib,
+        "ihb": measurement.ihb,
+        "mam": measurement.mam,
         "flag": measurement.flag,
         "layout": measurement.layout.value,
         "raw_hex": measurement.raw.hex(),

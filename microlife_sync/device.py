@@ -259,7 +259,17 @@ class Session:
         """Write a request frame in <= ``MAX_WRITE_LEN`` GATT chunks; return the mark."""
         mark = len(self._frames)
         for chunk in split_writes(request, MAX_WRITE_LEN):
-            await self._client.write_gatt_char(WRITE_CHARACTERISTIC_UUID, bytes(chunk))
+            try:
+                await asyncio.wait_for(
+                    self._client.write_gatt_char(WRITE_CHARACTERISTIC_UUID, bytes(chunk)),
+                    self._cfg.command_timeout,
+                )
+            except TimeoutError:
+                # A monitor that vanishes mid-write leaves the GATT write hanging
+                # forever; fail the command instead of stalling the whole session.
+                raise DeviceTimeoutError(
+                    f"monitor did not accept a write within {self._cfg.command_timeout:g}s"
+                ) from None
             await asyncio.sleep(CHUNK_DELAY)
         return mark
 
@@ -312,10 +322,16 @@ class Session:
             LOGGER.warning("%s; continuing without user ids", error)
             return None
         try:
-            return parse_user_ids(frame)
+            user_ids = parse_user_ids(frame)
         except ProtocolError as error:
             LOGGER.warning("unparsable user-id response: %s", error)
             return None
+        LOGGER.info(
+            "monitor user ids: selected slot %s, names %s",
+            user_ids.selected_slot,
+            user_ids.names or "-",
+        )
+        return user_ids
 
     async def end_session(self) -> None:
         """Tell the monitor the session is over (no response is expected)."""

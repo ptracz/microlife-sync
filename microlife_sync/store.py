@@ -7,9 +7,10 @@ Design notes:
   are never merged.
 * Every raw response frame is kept in an audit table, guaranteeing full fidelity
   even for fields that are not decoded yet.
-* ``afib``/``ihb`` columns stay NULL until the flag semantics are confirmed
-  against the Microlife SDK or a live capture (Phase 4 of the plan); the raw
-  bits are always preserved in ``flag``/``raw_hex``.
+* ``mam``/``afib``/``ihb`` are decoded from the bp3gy flag byte (matched against
+  the symbols shown in the monitor's memory recall); they stay NULL for layouts
+  or records without such an indication. Raw bits are always preserved in
+  ``flag``/``raw_hex``.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ CREATE TABLE IF NOT EXISTS measurements (
     pulse INTEGER NOT NULL,
     afib INTEGER,
     ihb INTEGER,
+    mam INTEGER,
     flag INTEGER,
     layout TEXT NOT NULL,
     raw_hex TEXT NOT NULL UNIQUE,
@@ -62,7 +64,14 @@ class Store:
         self._conn = sqlite3.connect(self._path)
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(SCHEMA)
+        self._migrate()
         self._conn.commit()
+
+    def _migrate(self) -> None:
+        """Add columns introduced after a database was first created."""
+        columns = {row[1] for row in self._conn.execute("PRAGMA table_info(measurements)")}
+        if "mam" not in columns:
+            self._conn.execute("ALTER TABLE measurements ADD COLUMN mam INTEGER")
 
     def close(self) -> None:
         self._conn.close()
@@ -89,8 +98,8 @@ class Store:
             cursor = self._conn.execute(
                 "INSERT OR IGNORE INTO measurements ("
                 " device_mac, device_name, user_slot, measured_at,"
-                " systolic, diastolic, pulse, afib, ihb, flag, layout, raw_hex, synced_at"
-                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " systolic, diastolic, pulse, afib, ihb, mam, flag, layout, raw_hex, synced_at"
+                ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     device_mac,
                     device_name,
@@ -99,8 +108,9 @@ class Store:
                     m.systolic,
                     m.diastolic,
                     m.pulse,
-                    None,  # afib: decoded once flag semantics are confirmed
-                    None,  # ihb: decoded once flag semantics are confirmed
+                    m.afib,
+                    m.ihb,
+                    m.mam,
                     m.flag,
                     m.layout.value,
                     m.raw.hex(),

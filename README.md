@@ -14,8 +14,8 @@ measurement or when you press the monitor's Bluetooth/Time button.
 
 **Full fidelity:** every response frame is preserved verbatim — a `raw_hex` column per
 measurement plus a raw-frames audit table. The parsed fields (systolic / diastolic /
-pulse / timestamp / user slot / AFib flag) are a convenience layer on top, so unknown
-or not-yet-decoded bytes are never lost.
+pulse / timestamp / user slot / AFib · IHB · MAM flags) are a convenience layer on
+top, so unknown or not-yet-decoded bytes are never lost.
 
 ## ⚠️ Phone-app conflict
 
@@ -149,7 +149,7 @@ mosquitto_sub -t 'microlife/#' -v
 - **CSV/JSON exports** are rewritten after each sync with all columns; only genuinely
   new rows appear (re-syncing never duplicates).
 
-## Protocol reference (reverse-engineered, same-family devices)
+## Protocol reference (confirmed against Microlife's Android SDK v3.0.7 and live captures)
 
 - GATT service `0000fff0-0000-1000-8000-00805f9b34fb`, notify `…fff1…`
   (monitor→host), write `…fff2…` (host→monitor); writes chunked to 20 bytes.
@@ -157,17 +157,31 @@ mosquitto_sub -t 'microlife/#' -v
   `len` is the big-endian length after the length field, total frame = 4 + len,
   checksum = sum of preceding bytes & 0xFF. Marker `FF` = command, `3A` (`M:`) =
   response.
-- Commands: get measurements `4dff000900000000000000fd52`, disconnect
-  `4dff00020452`, get user id `4dff00020553`, set clock
-  `4dff00080d<yr-2000><mo><dy><hh><mm><ss><chk>` (ACK payload `81`).
+- Commands: get measurements `4dff000900000000000000fd52` — the trailer is six
+  reserved bytes plus the user selector `FD` ("Current User"; `01`/`02` select a
+  specific user), disconnect `4dff00020452`, get user id `4dff00020553`, set
+  clock `4dff00080d<yr-2000><mo><dy><hh><mm><ss><chk>` (ACK payload `81`, NACK
+  payload `F1`).
 - Two record layouts, auto-detected per frame: **a6** (BP A6 BT style — 7-byte
-  records from byte 33, packed date, flag bit) and **bp3gy** (BP3GY1-2N style —
-  38-byte preamble, then 10-byte-stride records). Paged downloads and merged
-  notifications are reassembled; the device-reported count is checked against what
-  was decoded and incomplete downloads are logged.
+  records from byte 33, packed date, flag bit) and **bp3gy** (the B6 Connect's
+  layout — Microlife's SDK calls this generation "4G"; 38-byte preamble whose
+  byte 3 is the history-measurement number (record count) and byte 4 the user
+  slot, then 10-byte-stride records). Paged downloads and merged notifications
+  are reassembled; the device-reported count is checked against what was decoded
+  and incomplete downloads are logged.
+- **bp3gy flag byte** (confirmed against the SDK and the symbols shown in the
+  monitor's memory recall): bit 7 cuff fit ("cuffokr"), bit 6 IHB (irregular
+  heartbeat), bit 5 AFIB (AFIBsens), bits 4–3 the MAM level 0–3 (Microlife
+  Average Mode; MAM-icon readings arrive at level 3), bits 2–0 the G-sensor
+  status (always "absent" on the B6 Connect). The full byte is stored per
+  measurement.
+- The monitor appears to **exclude readings that failed its cuff fit check from
+  BLE downloads**: in one captured sync, the reading shown in memory recall
+  without the cuff icon was absent, the device's own count excluded it, and every
+  transferred record carried the cuff-fit bit.
 
-The B6 Connect is from the same family, but its exact UUIDs/record layout are
-confirmed live in Phase 0; raw capture guarantees nothing is lost even before that.
+Full details (preamble fields, complete command table) live in the `protocol.py`
+module docstring.
 
 ## Attribution
 
@@ -199,11 +213,16 @@ publish the image to GHCR.
 ## Status
 
 - **Phase 1 (application): complete** — protocol, device session, monitor loop,
-  store, exports, optional MQTT, CLI, config, tests, CI.
-- **Phase 0 (hardware verification): pending** — scan/gatt-dump/raw-capture against
-  the real BP B6 Connect on the Pi, advertisement-window timing, and the
-  phone-app/Pi bonding coexistence rule. Run `microlife-sync scan` and
-  `microlife-sync gatt-dump` first on the device.
+  store, exports, optional MQTT, CLI, config, CI and Docker/systemd packaging.
+  Quality gates green: 177 tests, mypy strict, ruff lint + format, 94% coverage.
+- **Phase 0b (SDK verification): complete** — Microlife's Android SDK v3.0.7
+  confirmed the command set, the bp3gy record layout and the flag-bit meanings;
+  findings are encoded in `protocol.py` and the tests.
+- **Phase 0 (hardware verification): nearly complete** — live sync against the
+  real BP B6 Connect on the Pi works (scan, GATT dump, raw capture with
+  parsed-count == reported-count, clock set, user ids; the December 2026 capture
+  stored 9 readings). Remaining: the phone-app/Pi bonding coexistence test and
+  the manual Bluetooth/Time-button backfill test.
 
 ## License
 

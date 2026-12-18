@@ -1,9 +1,12 @@
 """Wire protocol of Microlife Bluetooth blood pressure monitors (BP B6 Connect family).
 
-The protocol was reverse engineered from Microlife's Android app debug logs and is
-verified here against two open-source implementations (attribution below). It is
-implemented as pure functions and small stateful helpers with no I/O, so everything
-in this module is unit-testable without Bluetooth hardware.
+The protocol was reverse engineered from Microlife's Android app debug logs,
+verified against two open-source implementations (attribution below) and
+confirmed against Microlife's official Android SDK (v3.0.7): its decompiled
+protocol layer supplied the command codes, the record layouts and the flag-bit
+meanings documented here (no SDK code is used). It is implemented as pure
+functions and small stateful helpers with no I/O, so everything in this module
+is unit-testable without Bluetooth hardware.
 
 Frame format (identical in both directions)::
 
@@ -16,22 +19,37 @@ Frame format (identical in both directions)::
 * ``checksum`` is the final byte: ``(sum of all preceding bytes) & 0xFF``.
 
 Commands are ``build_command(code, args)`` frames: the first payload byte is the
-command code, the rest are arguments. Known responses:
+command code, the rest are arguments (the full code table sits with the
+``COMMAND_*`` constants below). Known responses:
 
-* "set" commands are answered with a 6-byte ACK frame whose payload is ``0x81``.
+* "set" commands are answered with a 6-byte ACK frame whose payload is ``0x81``;
+  a rejected command with the 6-byte NACK frame ``4D 3A 00 02 F1 1A`` (payload
+  ``0xF1``).
 * "get measurements" is answered with one or more frames carrying the stored
   readings (see the two record layouts below).
 * "get user id" is answered with a frame whose payload holds the currently
-  selected user slot (byte 1) and up to two 20-byte names (bytes 2..22 and
-  bytes 23..43).
+  selected user slot (byte 1), the two stored 20-byte names (payload bytes
+  2..21 and 23..42, each followed by an age byte at 22 and 43) plus
+  firmware/version data that is not decoded here; the raw frame is preserved.
 
 Two measurement record layouts are known in the device family. Which one a given
 monitor uses is detected at runtime (or forced through configuration):
 
-``bp3gy`` (BP3GY1-2N, BPHJE2-D)
-    After a 38-byte preamble in the payload, records of 10 bytes follow, oldest
-    first; the first 8 bytes of each record are
-    ``sys, dia, pulse, year(=2000+value), month, day, hour, minute``.
+``bp3gy`` (BP3GY1-2N, BPHJE2-D, B6 Connect - "4G" in Microlife's SDK)
+    The 38-byte payload preamble, per the SDK's "4G" history answer: byte 0
+    echoes the command (0x00), byte 1 the mode, byte 2 the number of "current"
+    measurements (0 in a history answer), byte 3 the history measurement number
+    - the count of records that follow - byte 4 the selected user slot (1 or
+    2), byte 5 the MAM state, bytes 6..37 reserved (zero on the captured
+    device). Records of 10 bytes follow, oldest first: ``sys, dia, pulse,
+    year(=2000+value), month, day, hour, minute``, a flag byte and one
+    trailing zero byte. The flag byte, matched against the symbols the monitor
+    shows next to readings in memory recall and confirmed by the SDK: bit 7 a
+    cuff-fit field ("cuffokr"), bit 6 an IHB (irregular heartbeat) indication,
+    bit 5 an AFIBsens atrial-fibrillation indication, bits 4-3 a MAM
+    (Microlife Average Mode) level 0-3 (every MAM-icon reading arrived at
+    level 3), bit 2 "G-sensor status present" and bits 1-0 the G-sensor status
+    (bits 0-2 always 0 on the captured device). The byte is preserved verbatim.
 
 ``a6`` (BP A6 BT)
     Byte 7 of the frame holds the number of stored measurements; 7-byte records
@@ -77,21 +95,47 @@ HEADER_LENGTH: Final = 4
 MAX_WRITE_LEN: Final = 20  # commands are written to FFF2 in chunks of at most 20 bytes
 ACK: Final = 0x81  # payload of the frame answering a successful "set" command
 
-# Command codes (first payload byte of a request frame).
+# Command codes (first payload byte of a request frame). The full set, per
+# Microlife's SDK: 0x00 read all history, 0x03 clear history, 0x04 disconnect,
+# 0x05 read user/version data, 0x06 write user id, 0x07 read the last
+# measurement, 0x0B read device info (Err 1/2/3/5 counters), 0x0C read device
+# time, 0x0D write device time, 0x0E check transmit ok, 0x0F read serial number.
 COMMAND_GET_MEASUREMENTS: Final = 0x00
 COMMAND_DISCONNECT: Final = 0x04
 COMMAND_GET_USER_ID: Final = 0x05
 COMMAND_SET_CLOCK: Final = 0x0D
 
-# "Get measurements" argument trailer published by both reference projects.
+# "Get measurements" trailer, per the SDK: six reserved zero bytes plus the
+# user selector 0xFD ("Current User"; 1 or 2 select a specific user). The same
+# trailer was published by both reference projects.
 _GET_MEASUREMENTS_ARGS: Final = bytes([0, 0, 0, 0, 0, 0, 0xFD])
 
 # --- Record layout constants ----------------------------------------------------
 
-# bp3gy layout: records start at payload index 38, stride 10, 8 data bytes.
+# bp3gy layout: 38-byte preamble (command echo at index 0, mode at 1,
+# "current" measurement count at 2, history measurement number at 3, user slot
+# at 4, MAM state at 5, reserved zeros at 6..37), then records of stride 10
+# from payload index 38: 8 data bytes, 1 flag byte, 1 trailing zero.
 BP3GY_PREAMBLE_LEN: Final = 38
+BP3GY_COUNT_OFFSET: Final = 3  # preamble index: history measurement number
+BP3GY_SLOT_OFFSET: Final = 4  # preamble index: selected user slot (1 or 2)
 BP3GY_RECORD_STRIDE: Final = 10
 BP3GY_RECORD_DATA_LEN: Final = 8
+BP3GY_RECORD_FLAG_OFFSET: Final = 8  # index within the record stride
+
+# bp3gy record flag bits - confirmed against Microlife's SDK and the symbols
+# shown in the monitor's memory recall. Bit 7 is the cuff-fit field
+# ("cuffokr"; the SDK docs describe a wristband tightness value 0/1 - on the
+# captured arm-cuff device it is 1 on every transferred record, and the one
+# reading the recall showed without a cuff icon is absent from every download).
+# Bits 1-0 with bit 2 form the G-sensor status (always "absent" on the captured
+# device). Everything stays inside the preserved flag byte.
+BP3GY_FLAG_CUFFOKR: Final = 0x80
+BP3GY_FLAG_IHB: Final = 0x40  # irregular heartbeat
+BP3GY_FLAG_AFIB: Final = 0x20  # AFIBsens indication
+BP3GY_FLAG_MAM: Final = 0x18  # MAM level field, bits 4-3 (0-3); nonzero = MAM
+BP3GY_FLAG_GSENSOR_PRESENT: Final = 0x04
+BP3GY_FLAG_GSENSOR_STATUS: Final = 0x03
 
 # a6 layout: count at frame index 7, records from frame index 33, 7 bytes each.
 A6_COUNT_OFFSET: Final = 7
@@ -241,7 +285,10 @@ class Measurement:
     measured_at: datetime | None  # monitor local wall time, no time zone
     raw: bytes
     layout: RecordLayout
-    flag: int | None = None  # unknown flag bits preserved (e.g. a6 b6 bit 7)
+    flag: int | None = None  # raw flag byte as received (a6: b6 & 0x80)
+    mam: bool | None = None  # MAM reading (bp3gy flag bits 4-3: level != 0)
+    afib: bool | None = None  # AFIBsens atrial-fibrillation indication (bp3gy bit 5)
+    ihb: bool | None = None  # irregular heartbeat indication (bp3gy flag bit 6)
     user_slot: int | None = None  # filled in by the caller when known
 
 
@@ -347,8 +394,9 @@ def parse_a6_frame(frame: bytes) -> MeasurementsReport:
     )
 
 
-def _parse_bp3gy_record(record: bytes) -> Measurement | None:
-    systolic, diastolic, pulse, year, month, day, hour, minute = record
+def _parse_bp3gy_record(record: bytes, user_slot: int | None = None) -> Measurement | None:
+    (systolic, diastolic, pulse, year, month, day, hour, minute) = record[:BP3GY_RECORD_DATA_LEN]
+    flag = record[BP3GY_RECORD_FLAG_OFFSET]  # bit layout above; kept verbatim
     if not _validate_values(systolic, diastolic, pulse):
         return None
     try:
@@ -360,9 +408,13 @@ def _parse_bp3gy_record(record: bytes) -> Measurement | None:
         diastolic=diastolic,
         pulse=pulse,
         measured_at=measured_at,
-        raw=bytes(record),
+        raw=bytes(record[: BP3GY_RECORD_FLAG_OFFSET + 1]),  # data + flag, no pad byte
         layout=RecordLayout.BP3GY,
-        flag=None,
+        flag=flag,
+        mam=bool(flag & BP3GY_FLAG_MAM),
+        afib=bool(flag & BP3GY_FLAG_AFIB),
+        ihb=bool(flag & BP3GY_FLAG_IHB),
+        user_slot=user_slot,
     )
 
 
@@ -370,21 +422,26 @@ def parse_bp3gy_frame(frame: bytes) -> MeasurementsReport:
     """Decode a ``bp3gy``-layout measurements response (BP3GY1-2N / BPHJE2-D layout)."""
     verify_frame(frame)
     payload = frame[HEADER_LENGTH:-1]
+    if len(payload) < BP3GY_PREAMBLE_LEN:
+        raise ProtocolError(f"short bp3gy answer of {len(frame)} bytes")
+    reported = payload[BP3GY_COUNT_OFFSET]  # history measurement number
+    slot = payload[BP3GY_SLOT_OFFSET]
+    user_slot = int(slot) if slot in (1, 2) else None  # same guard as parse_user_ids
     records_blob = payload[BP3GY_PREAMBLE_LEN:]
     available = len(records_blob) // BP3GY_RECORD_STRIDE
     measurements: list[Measurement] = []
     invalid = 0
     for index in range(available):
         start = index * BP3GY_RECORD_STRIDE
-        record = records_blob[start : start + BP3GY_RECORD_DATA_LEN]
-        measurement = _parse_bp3gy_record(record)
+        record = records_blob[start : start + BP3GY_RECORD_STRIDE]
+        measurement = _parse_bp3gy_record(record, user_slot)
         if measurement is None:
             invalid += 1
         else:
             measurements.append(measurement)
     return MeasurementsReport(
         layout=RecordLayout.BP3GY,
-        reported_count=None,  # this layout publishes no count field
+        reported_count=reported,
         measurements=measurements,
         invalid_records=invalid,
         raw_frames=[frame],
@@ -441,7 +498,10 @@ def parse_measurements(frame: bytes, layout: RecordLayout | None = None) -> Meas
     if report.measurements and report.invalid_records == 0:
         return report
     other = RecordLayout.BP3GY if detected is RecordLayout.A6 else RecordLayout.A6
-    fallback = _parse_with_layout(frame, other)
+    try:
+        fallback = _parse_with_layout(frame, other)
+    except ProtocolError:
+        return report  # the other layout cannot even hold this frame
     if len(fallback.measurements) > len(report.measurements):
         LOGGER.debug("layout %s fell back to %s", detected.value, other.value)
         return fallback

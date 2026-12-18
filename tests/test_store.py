@@ -53,6 +53,44 @@ def test_missing_user_slot_is_null(store: Store) -> None:
     assert store.rows()[0]["user_slot"] is None
 
 
+def test_symbol_columns_round_trip(store: Store) -> None:
+    m = make_measurement(
+        140, 92, 79, layout=RecordLayout.BP3GY, flag=0xF8, mam=True, afib=True, ihb=True
+    )
+    store.insert_measurements("AA:BB", "BP B6", [m])
+    row = store.rows()[0]
+    assert (row["afib"], row["ihb"], row["mam"], row["flag"]) == (1, 1, 1, 0xF8)
+
+
+def test_a6_symbols_stay_null(store: Store) -> None:
+    store.insert_measurements("AA:BB", "BP", [make_measurement(flag=0x80)])
+    row = store.rows()[0]
+    assert (row["afib"], row["ihb"], row["mam"]) == (None, None, None)
+
+
+def test_legacy_database_gains_mam_column(tmp_path: Path) -> None:
+    db = tmp_path / "legacy.db"
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "CREATE TABLE measurements ("
+        " id INTEGER PRIMARY KEY, device_mac TEXT NOT NULL, device_name TEXT,"
+        " user_slot INTEGER, measured_at TEXT, systolic INTEGER NOT NULL,"
+        " diastolic INTEGER NOT NULL, pulse INTEGER NOT NULL, afib INTEGER,"
+        " ihb INTEGER, flag INTEGER, layout TEXT NOT NULL, raw_hex TEXT NOT NULL UNIQUE,"
+        " synced_at TEXT NOT NULL)"
+    )
+    conn.execute(
+        "INSERT INTO measurements (device_mac, systolic, diastolic, pulse, layout,"
+        " raw_hex, synced_at) VALUES ('AA:BB', 120, 80, 70, 'bp3gy', '01', 'now')"
+    )
+    conn.commit()
+    conn.close()
+    with Store(db) as store:  # opening the database migrates the schema
+        row = store.rows()[0]
+        assert row["mam"] is None  # raises IndexError if the migration missed
+        assert row["raw_hex"] == "01"
+
+
 def test_missing_measured_at_is_stored_as_null(store: Store) -> None:
     store.insert_measurements("AA:BB", None, [make_measurement(when=None, raw=b"\x01\x02\x03")])
     row = store.rows()[0]

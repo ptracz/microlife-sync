@@ -13,6 +13,7 @@ import microlife_sync.cli as cli
 from microlife_sync import __version__
 from microlife_sync.config import load_config
 from microlife_sync.device import DiscoveredDevice, SyncResult
+from microlife_sync.protocol import RecordLayout
 from microlife_sync.store import Store
 
 
@@ -68,7 +69,10 @@ def test_missing_subcommand_exits() -> None:
     assert exit_info.value.code == 2
 
 
-def test_missing_config_exit_2(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_missing_config_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(tmp_path)  # stay out of any real ./config.toml fallback
     missing = tmp_path / "nope.toml"
     assert cli.main(["--config", str(missing), "scan"]) == 2
     assert "config error" in capsys.readouterr().err
@@ -179,13 +183,32 @@ def test_list_shows_rows(
     config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     with Store(tmp_path / "m.db") as store:
-        store.insert_measurements("AA:BB", "BP B6", [make_measurement(135, 88, 72, flag=0x80)])
+        store.insert_measurements(
+            "AA:BB",
+            "BP B6",
+            [
+                make_measurement(135, 88, 72, flag=0x80),
+                make_measurement(
+                    140,
+                    92,
+                    79,
+                    datetime(2026, 3, 16, 9, 30),
+                    layout=RecordLayout.BP3GY,
+                    flag=0xF8,
+                    mam=True,
+                    afib=True,
+                    ihb=True,
+                ),
+            ],
+        )
     assert cli.main(["list", "--last", "5"]) == 0
     out = capsys.readouterr().out
     assert "measured_at" in out
     assert "2026-03-15 09:30:00" in out
     assert "135" in out and "88" in out
     assert "0x80" in out
+    assert "symbols" in out
+    assert "MAM+AFIB+IHB" in out
     assert "BP B6" in out
 
 

@@ -24,6 +24,7 @@ def _sample_rows() -> list[dict[str, object]]:
             "pulse": 70,
             "afib": None,
             "ihb": None,
+            "mam": None,
             "flag": 0,
             "layout": "a6",
             "raw_hex": "7850461a0f091e",
