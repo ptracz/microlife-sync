@@ -19,11 +19,12 @@ top, so unknown or not-yet-decoded bytes are never lost.
 
 ## ⚠️ Phone-app conflict
 
-The BP B6 Connect accepts **only one BLE connection at a time**. If the Microlife
-Connected Health+ app on your phone is open — or holds the active bond — the Pi
-cannot connect. The daemon recognizes the busy device, backs off, and retries on its
-next scan. **Close the app before a Pi sync.** Whether the phone's and the Pi's bonds
-can coexist long-term is verified against real hardware in Phase 0 (see *Status*).
+The BP B6 Connect accepts **only one BLE connection at a time**. The phone's bond
+(Connected Health+ app) and the Pi's bond **coexist** — pairing the phone does not remove the Pi's bond, and the Pi connects
+and syncs fine while the phone stays paired. Only one *connection* is active at a
+time, so the two take turns naturally: if the app holds the connection, the daemon
+recognizes the busy device, backs off, and retries on its next scan. Close the app
+if you want the Pi to win the turn.
 
 ## Requirements
 
@@ -149,7 +150,7 @@ mosquitto_sub -t 'microlife/#' -v
 - **CSV/JSON exports** are rewritten after each sync with all columns; only genuinely
   new rows appear (re-syncing never duplicates).
 
-## Protocol reference (confirmed against Microlife's Android SDK v3.0.7 and live captures)
+## Protocol reference
 
 - GATT service `0000fff0-0000-1000-8000-00805f9b34fb`, notify `…fff1…`
   (monitor→host), write `…fff2…` (host→monitor); writes chunked to 20 bytes.
@@ -169,16 +170,14 @@ mosquitto_sub -t 'microlife/#' -v
   slot, then 10-byte-stride records). Paged downloads and merged notifications
   are reassembled; the device-reported count is checked against what was decoded
   and incomplete downloads are logged.
-- **bp3gy flag byte** (confirmed against the SDK and the symbols shown in the
-  monitor's memory recall): bit 7 cuff fit ("cuffokr"), bit 6 IHB (irregular
+- **bp3gy flag byte**: bit 7 cuff fit ("cuffokr"), bit 6 IHB (irregular
   heartbeat), bit 5 AFIB (AFIBsens), bits 4–3 the MAM level 0–3 (Microlife
   Average Mode; MAM-icon readings arrive at level 3), bits 2–0 the G-sensor
   status (always "absent" on the B6 Connect). The full byte is stored per
   measurement.
 - The monitor appears to **exclude readings that failed its cuff fit check from
-  BLE downloads**: in one captured sync, the reading shown in memory recall
-  without the cuff icon was absent, the device's own count excluded it, and every
-  transferred record carried the cuff-fit bit.
+  BLE downloads**: every transferred record carries the cuff-fit bit, and the
+  device's own history count excludes such readings.
 
 Full details (preamble fields, complete command table) live in the `protocol.py`
 module docstring.
@@ -209,20 +208,6 @@ ruff (lint + format), mypy strict on `microlife_sync/`, pytest with ≥85% cover
 (≥95% for `protocol`/`store`). CI runs the same gates on every push/PR
 (`.github/workflows/ci.yml`) plus a multi-arch Docker build verification; `v*` tags
 publish the image to GHCR.
-
-## Status
-
-- **Phase 1 (application): complete** — protocol, device session, monitor loop,
-  store, exports, optional MQTT, CLI, config, CI and Docker/systemd packaging.
-  Quality gates green: 177 tests, mypy strict, ruff lint + format, 94% coverage.
-- **Phase 0b (SDK verification): complete** — Microlife's Android SDK v3.0.7
-  confirmed the command set, the bp3gy record layout and the flag-bit meanings;
-  findings are encoded in `protocol.py` and the tests.
-- **Phase 0 (hardware verification): nearly complete** — live sync against the
-  real BP B6 Connect on the Pi works (scan, GATT dump, raw capture with
-  parsed-count == reported-count, clock set, user ids; the December 2026 capture
-  stored 9 readings). Remaining: the phone-app/Pi bonding coexistence test and
-  the manual Bluetooth/Time-button backfill test.
 
 ## License
 
