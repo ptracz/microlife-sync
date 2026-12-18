@@ -1,0 +1,68 @@
+# microlife-sync configuration — example with every key and its default.
+#
+# Copy to /etc/microlife-sync/config.toml (systemd) or deploy/config.toml
+# (Docker compose) and edit. Every key is optional. Environment overrides use
+# the MICROLIFE_SYNC_ prefix (see README).
+
+[device]
+# Only sync monitors whose advertised name starts with this prefix.
+name_prefix = "BP"
+# Pin one monitor by MAC address (strongest filter; omit to accept any match).
+# mac = "AA:BB:CC:DD:EE:FF"
+# GATT service to look for (Microlife family default).
+# service_uuid = "0000fff0-0000-1000-8000-00805f9b34fb"
+# Force the record layout instead of auto-detecting per frame: "a6" or "bp3gy".
+# layout = "a6"
+# Set the monitor clock from the Pi clock during each session.
+set_clock = true
+# Read the stored user names and selected slot during each session.
+read_user_ids = true
+# Request BLE bonding when connecting (enable if the device refuses writes
+# until bonded; the phone-app pairing flow suggests bonding is involved).
+pair = false
+
+[scan]
+# Seconds spent scanning per discovery pass.
+scan_timeout = 30.0
+# Minimum seconds between sync attempts for the same monitor.
+sync_cooldown = 90.0
+# Seconds to wait for the BLE connection to come up.
+connect_timeout = 30.0
+# Seconds to wait for a single command response (clock ACK, user ids).
+command_timeout = 10.0
+# Seconds to wait for the measurements download to finish.
+download_timeout = 60.0
+# Seconds of notification silence that mark the end of a download.
+download_quiet_timeout = 3.0
+# Connection attempts per candidate before giving up (exponential backoff).
+retry_attempts = 2
+# Cap for the retry backoff, in seconds.
+backoff_max = 120.0
+
+[storage]
+# SQLite database; CSV/JSON exports default to measurements.csv / .json
+# beside it (all three land in the same directory).
+db_path = "/var/lib/microlife-sync/measurements.db"
+# csv_path = "/var/lib/microlife-sync/measurements.csv"
+# json_path = "/var/lib/microlife-sync/measurements.json"
+
+# DEBUG | INFO | WARNING | ERROR
+log_level = "INFO"
+
+# ---------------------------------------------------------------------------
+# MQTT publishing is OFF unless this [mqtt] section exists.
+# Requires the extra:  pip install "microlife-sync[mqtt]"
+# Each new measurement is published as JSON to
+#   <topic_prefix>/<mac>/measurement
+# and a retained online/offline status to
+#   <topic_prefix>/availability
+# ---------------------------------------------------------------------------
+# [mqtt]
+# broker = "localhost"
+# port = 1883
+# topic_prefix = "microlife"
+# username = ""
+# password = ""
+# qos = 1
+# retain = false
+# client_id = "microlife-sync"

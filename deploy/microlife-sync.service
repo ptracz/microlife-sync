@@ -1,0 +1,20 @@
+[Unit]
+Description=Microlife BP monitor auto-sync daemon
+After=bluetooth.target network-online.target
+Wants=bluetooth.target network-online.target
+
+[Service]
+Type=simple
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/microlife-sync/venv/bin/microlife-sync --config /etc/microlife-sync/config.toml daemon
+# BlueZ system-bus operations normally require root on Raspberry Pi OS. If
+# your polkit setup lets an unprivileged user drive org.bluez, set User= here.
+Restart=on-failure
+RestartSec=10
+# The daemon scans BLE near-continuously; keep it out of the way.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+
+[Install]
+WantedBy=multi-user.target

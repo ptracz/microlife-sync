@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.venv/
+venv/
+
+# Tooling caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Local data / config
+data/
+*.db
+config.toml
+!deploy/config.toml.example
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
