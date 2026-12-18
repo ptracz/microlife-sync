@@ -21,6 +21,9 @@ data/
 config.toml
 !deploy/config.toml.example
 
+# Local working docs (kept out of the repo)
+plan.md
+
 # OS / editor
 .DS_Store
 Thumbs.db
