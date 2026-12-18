@@ -75,7 +75,9 @@ jobs:
           cache-from: type=gha
 
       - name: Smoke test entry point
-        run: docker run --rm microlife-sync:smoke version
+        # The image has no ENTRYPOINT (CMD carries the binary) and `docker run`
+        # replaces CMD — so the invocation must name microlife-sync explicitly.
+        run: docker run --rm microlife-sync:smoke microlife-sync version
 
   release:
     name: publish image to GHCR

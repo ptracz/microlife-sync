@@ -1,0 +1,21 @@
+# Keep the build context small — the image only needs package metadata,
+# README, LICENSE and the microlife_sync/ sources (see deploy/Dockerfile).
+.git
+.github
+.gitignore
+.dockerignore
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+data/
+*.db
+tests/
+plan.md
+.plan-recovered.md
