@@ -25,6 +25,10 @@ services:
     network_mode: host
     volumes:
       - /var/run/dbus/system_bus_socket:/var/run/dbus/system_bus_socket
+      # Inherit the host timezone: the daemon stamps the monitor with naive
+      # local time (set_clock in device.py), so an UTC container would shift
+      # the device clock by the local UTC offset.
+      - /etc/localtime:/etc/localtime:ro
       - ./config.toml:/app/config.toml:ro
       - microlife-data:/var/lib/microlife-sync
     restart: unless-stopped
