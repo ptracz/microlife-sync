@@ -3,7 +3,9 @@
 ``aiomqtt`` is imported lazily so the core application never requires it: the
 publisher is a no-op unless a ``[mqtt]`` section exists in the configuration.
 Each new measurement is published as one JSON document; a retained availability
-topic signals daemon liveness.
+topic signals daemon liveness. With ``ha_discovery`` enabled, retained Home
+Assistant discovery configs are published alongside the measurements, so the
+monitor's sensors appear in HA automatically.
 """
 
 from __future__ import annotations
@@ -48,6 +50,75 @@ def measurement_payload(
         "raw_hex": measurement.raw.hex(),
         "synced_at": synced_at or datetime.now(UTC).isoformat(timespec="seconds"),
     }
+
+
+def ha_discovery_configs(
+    slug: str,
+    *,
+    state_topic: str,
+    availability_topic: str,
+    device_name: str | None = None,
+    discovery_prefix: str = "homeassistant",
+) -> list[tuple[str, dict[str, Any]]]:
+    """Build Home Assistant MQTT discovery configs (pure, unit-testable).
+
+    One retained config per sensor makes HA create the entities automatically.
+    All sensors read the same measurement JSON via ``value_template``; the
+    publisher's retained availability topic drives each entity's availability,
+    and user slot / AFib / IHB / MAM travel as entity attributes.
+    """
+    device = {
+        "identifiers": [f"microlife_{slug}"],
+        "name": device_name or "Microlife BP monitor",
+        "manufacturer": "Microlife",
+    }
+    attributes = (
+        "{{ {'user_slot': value_json.user_slot, 'afib': value_json.afib,"
+        " 'ihb': value_json.ihb, 'mam': value_json.mam} }}"
+    )
+    specs = (
+        (
+            "systolic",
+            "Systolic",
+            "{{ value_json.systolic }}",
+            {"unit_of_measurement": "mmHg", "state_class": "measurement"},
+        ),
+        (
+            "diastolic",
+            "Diastolic",
+            "{{ value_json.diastolic }}",
+            {"unit_of_measurement": "mmHg", "state_class": "measurement"},
+        ),
+        (
+            "pulse",
+            "Pulse",
+            "{{ value_json.pulse }}",
+            {"unit_of_measurement": "bpm", "state_class": "measurement"},
+        ),
+        (
+            "measured_at",
+            "Measured at",
+            "{{ value_json.measured_at }}",
+            {"device_class": "timestamp"},
+        ),
+    )
+    configs: list[tuple[str, dict[str, Any]]] = []
+    for suffix, name, template, extra in specs:
+        payload = {
+            "name": name,
+            "unique_id": f"{slug}_{suffix}",
+            "object_id": f"{slug}_{suffix}",
+            "state_topic": state_topic,
+            "value_template": template,
+            "json_attributes_template": attributes,
+            "availability_topic": availability_topic,
+            "payload_available": "online",
+            "payload_not_available": "offline",
+            "device": device,
+            **extra,
+        }
+        configs.append((f"{discovery_prefix}/sensor/{slug}/{suffix}/config", payload))
+    return configs
 
 
 class MqttPublisher:
@@ -95,6 +166,24 @@ class MqttPublisher:
             password=config.password,
             identifier=config.client_id,
         ) as client:
+            if config.ha_discovery:
+                for disc_topic, disc_payload in ha_discovery_configs(
+                    self._slug(device_mac),
+                    state_topic=topic,
+                    availability_topic=self.topic_availability(device_mac),
+                    device_name=device_name,
+                    discovery_prefix=config.ha_discovery_prefix,
+                ):
+                    # Always retained (unlike measurements): HA re-reads discovery
+                    # configs when it starts, and republishing an identical config
+                    # is a no-op, so this doubles as self-healing.
+                    await client.publish(
+                        disc_topic,
+                        json.dumps(disc_payload, ensure_ascii=False),
+                        qos=config.qos,
+                        retain=True,
+                    )
+                LOGGER.debug("published HA discovery config for %s", device_mac)
             for measurement in measurements:
                 payload = measurement_payload(
                     measurement,

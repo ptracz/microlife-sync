@@ -30,6 +30,8 @@ Example ``config.toml``::
     # password = "..."
     qos = 1
     retain = false
+    # ha_discovery = false      # publish Home Assistant MQTT discovery configs
+    # ha_discovery_prefix = "homeassistant"
 
 Environment overrides (prefix ``MICROLIFE_SYNC_``): ``CONFIG``, ``DB_PATH``,
 ``CSV_PATH``, ``JSON_PATH``, ``MAC``, ``NAME_PREFIX``, ``LAYOUT``, ``LOG_LEVEL``,
@@ -106,6 +108,8 @@ class MqttConfig:
     qos: int = 1
     retain: bool = False
     client_id: str | None = None
+    ha_discovery: bool = False
+    ha_discovery_prefix: str = "homeassistant"
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,6 +256,9 @@ def _mqtt_config(raw: Mapping[str, Any] | None) -> MqttConfig | None:
     qos = _as_int(raw, "qos", 1)
     if qos not in (0, 1, 2):
         raise ConfigError(f"'qos' must be 0, 1 or 2, got {qos}")
+    ha_prefix = _as_str(raw, "ha_discovery_prefix", "homeassistant")
+    if not ha_prefix:
+        raise ConfigError("[mqtt] 'ha_discovery_prefix' must be non-empty")
     return MqttConfig(
         broker=broker,
         port=_as_int(raw, "port", 1883),
@@ -261,6 +268,8 @@ def _mqtt_config(raw: Mapping[str, Any] | None) -> MqttConfig | None:
         qos=qos,
         retain=_as_bool(raw, "retain", False),
         client_id=_as_str_opt(raw, "client_id"),
+        ha_discovery=_as_bool(raw, "ha_discovery", False),
+        ha_discovery_prefix=ha_prefix,
     )
 
 

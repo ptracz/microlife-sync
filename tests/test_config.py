@@ -63,6 +63,8 @@ password = "p"
 qos = 2
 retain = true
 client_id = "cid"
+ha_discovery = true
+ha_discovery_prefix = "ha"
 
 [logging]
 level = "debug"
@@ -112,6 +114,8 @@ def test_full_toml(tmp_path: Path) -> None:
         qos=2,
         retain=True,
         client_id="cid",
+        ha_discovery=True,
+        ha_discovery_prefix="ha",
     )
     assert config.log_level == "DEBUG"
 
@@ -148,6 +152,17 @@ def test_mqtt_qos_range(tmp_path: Path) -> None:
         load_config(write_config(tmp_path, '[mqtt]\nbroker = "b"\nqos = 3\n'), env={})
 
 
+def test_mqtt_ha_discovery_defaults(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, '[mqtt]\nbroker = "b"\n'), env={})
+    assert config.mqtt == MqttConfig(broker="b")
+
+
+def test_mqtt_ha_discovery_prefix_must_be_nonempty(tmp_path: Path) -> None:
+    text = '[mqtt]\nbroker = "b"\nha_discovery_prefix = ""\n'
+    with pytest.raises(ConfigError, match="ha_discovery_prefix"):
+        load_config(write_config(tmp_path, text), env={})
+
+
 def test_retry_attempts_floor(tmp_path: Path) -> None:
     config = load_config(write_config(tmp_path, "[scan]\nretry_attempts = 0\n"), env={})
     assert config.scan.retry_attempts == 1
@@ -175,6 +190,8 @@ def test_section_must_be_table(tmp_path: Path) -> None:
         '[storage]\ncsv_path = ["a"]\n',
         "[device]\nmac = 12\n",
         "[mqtt]\nbroker = 'b'\nport = 'x'\n",
+        '[mqtt]\nbroker = "b"\nha_discovery = "yes"\n',
+        "[mqtt]\nbroker = 'b'\nha_discovery_prefix = 5\n",
     ],
 )
 def test_type_errors_are_config_errors(tmp_path: Path, toml: str) -> None:
@@ -230,6 +247,7 @@ def test_env_overrides(tmp_path: Path) -> None:
     assert config.mqtt.topic_prefix == "envbp"
     # untouched values survive the override
     assert config.mqtt.qos == 2
+    assert config.mqtt.ha_discovery is True  # file-only key, not env-overridable
     assert config.scan.scan_timeout == 5.5
 
 

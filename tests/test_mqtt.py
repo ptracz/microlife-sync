@@ -1,4 +1,4 @@
-"""MQTT publisher tests: payloads, topics, no-op when disabled, fake aiomqtt."""
+"""MQTT publisher tests: payloads, topics, HA discovery, disabled no-op, fake aiomqtt."""
 
 import json
 import sys
@@ -11,7 +11,7 @@ import pytest
 from helpers import DEFAULT_WHEN, make_measurement
 
 from microlife_sync.config import MqttConfig
-from microlife_sync.mqtt import MqttPublisher, measurement_payload
+from microlife_sync.mqtt import MqttPublisher, ha_discovery_configs, measurement_payload
 from microlife_sync.protocol import RecordLayout
 
 CONFIG = MqttConfig(
@@ -203,3 +203,84 @@ async def test_publish_failure_propagates_to_caller(fake_aiomqtt: list) -> None:
     publisher = MqttPublisher(DOWN)
     with pytest.raises(RuntimeError, match="connect failed"):
         await publisher.publish_measurements("AA:BB", [make_measurement()])
+
+
+# --- Home Assistant discovery --------------------------------------------------------------
+
+
+def test_ha_discovery_configs_shape() -> None:
+    configs = ha_discovery_configs(
+        "aabbccddeeff",
+        state_topic="bp/aabbccddeeff/measurement",
+        availability_topic="bp/aabbccddeeff",
+        device_name="BP B6",
+    )
+    assert [topic for topic, _ in configs] == [
+        f"homeassistant/sensor/aabbccddeeff/{suffix}/config"
+        for suffix in ("systolic", "diastolic", "pulse", "measured_at")
+    ]
+    by_suffix = {topic.split("/")[-2]: payload for topic, payload in configs}
+    systolic = by_suffix["systolic"]
+    assert systolic["unique_id"] == "aabbccddeeff_systolic"
+    assert systolic["object_id"] == "aabbccddeeff_systolic"
+    assert systolic["state_topic"] == "bp/aabbccddeeff/measurement"
+    assert systolic["value_template"] == "{{ value_json.systolic }}"
+    assert systolic["unit_of_measurement"] == "mmHg"
+    assert systolic["state_class"] == "measurement"
+    assert systolic["availability_topic"] == "bp/aabbccddeeff"
+    assert systolic["payload_available"] == "online"
+    assert systolic["payload_not_available"] == "offline"
+    assert systolic["device"] == {
+        "identifiers": ["microlife_aabbccddeeff"],
+        "name": "BP B6",
+        "manufacturer": "Microlife",
+    }
+    for key in ("user_slot", "afib", "ihb", "mam"):
+        assert key in systolic["json_attributes_template"]
+    timestamp = by_suffix["measured_at"]
+    assert timestamp["value_template"] == "{{ value_json.measured_at }}"
+    assert timestamp["device_class"] == "timestamp"
+    assert "unit_of_measurement" not in timestamp
+    assert "state_class" not in timestamp
+    assert by_suffix["pulse"]["unit_of_measurement"] == "bpm"
+    json.dumps([payload for _, payload in configs])  # must be serializable
+
+
+def test_ha_discovery_device_name_default() -> None:
+    (_topic, payload) = ha_discovery_configs("aa", state_topic="t", availability_topic="t/avail")[0]
+    assert payload["device"]["name"] == "Microlife BP monitor"
+
+
+async def test_publish_measurements_with_ha_discovery(fake_aiomqtt: list) -> None:
+    config = replace(CONFIG, ha_discovery=True, ha_discovery_prefix="ha", retain=False)
+    publisher = MqttPublisher(config)
+    published = await publisher.publish_measurements(
+        "aa:bb:cc:dd:ee:ff", [make_measurement(120, 80, 70)], device_name="BP B6"
+    )
+    assert published == 1
+    assert len(fake_aiomqtt) == 1  # discovery piggybacks on the same connection
+    client = fake_aiomqtt[0]["client"]
+    discovery = [entry for entry in client.published if entry[0].startswith("ha/sensor/")]
+    assert len(discovery) == 4
+    # Discovery configs are always retained, even when measurements are not.
+    assert all(retain is True for _, _, _, retain in discovery)
+    assert [topic for topic, _, _, _ in discovery] == [
+        f"ha/sensor/aabbccddeeff/{suffix}/config"
+        for suffix in ("systolic", "diastolic", "pulse", "measured_at")
+    ]
+    disc_payload = json.loads(discovery[0][1])
+    assert disc_payload["state_topic"] == "bp/aabbccddeeff/measurement"
+    assert disc_payload["availability_topic"] == "bp/aabbccddeeff"
+    measurements = [entry for entry in client.published if not entry[0].startswith("ha/")]
+    assert len(measurements) == 1
+    assert measurements[0][0] == "bp/aabbccddeeff/measurement"
+    assert measurements[0][3] is False  # config.retain = False
+    assert json.loads(measurements[0][1])["systolic"] == 120
+
+
+async def test_ha_discovery_off_by_default(fake_aiomqtt: list) -> None:
+    publisher = MqttPublisher(CONFIG)
+    await publisher.publish_measurements("aa:bb:cc:dd:ee:ff", [make_measurement()])
+    client = fake_aiomqtt[0]["client"]
+    topics = [topic for topic, _, _, _ in client.published]
+    assert not any(topic.startswith("homeassistant/") for topic in topics)

@@ -66,3 +66,9 @@ log_level = "INFO"
 # qos = 1
 # retain = false
 # client_id = "microlife-sync"
+# Home Assistant MQTT discovery: retained sensor configs so HA auto-creates
+# Systolic / Diastolic / Pulse / Measured-at entities (with user slot, AFib,
+# IHB and MAM as attributes). Entities appear after the first sync; the
+# configs are republished retained on every sync (idempotent self-healing).
+# ha_discovery = false
+# ha_discovery_prefix = "homeassistant"

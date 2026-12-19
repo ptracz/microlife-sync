@@ -135,6 +135,7 @@ default. Highlights:
 | `storage.csv_path` / `json_path` | export files (default: beside the DB) | — |
 | `log_level` | `DEBUG` / `INFO` / `WARNING` / `ERROR` | `INFO` |
 | `[mqtt]` | **publishing is off unless this section exists** | — |
+| `mqtt.ha_discovery` | publish Home Assistant discovery configs (see below) | `false` |
 
 Environment overrides (prefix `MICROLIFE_SYNC_`): `CONFIG`, `MAC`, `NAME_PREFIX`,
 `LAYOUT`, `DB_PATH`, `CSV_PATH`, `JSON_PATH`, `MQTT_BROKER`, `MQTT_PORT`,
@@ -152,6 +153,20 @@ published as JSON to `<topic_prefix>/<mac>/measurement` (default
 ```bash
 mosquitto_sub -t 'microlife/#' -v
 ```
+
+### Home Assistant (optional)
+
+With `ha_discovery = true` in `[mqtt]`, the daemon also publishes retained
+discovery configs, and Home Assistant creates a **Microlife BP monitor** device
+with four sensors automatically: Systolic and Diastolic (mmHg) and Pulse (bpm),
+all `state_class: measurement` so history and long-term statistics work out of
+the box, plus a Measured at timestamp sensor. Each sensor reads the same JSON
+measurement topic via `value_template`; user slot, AFib, IHB and MAM arrive as
+entity attributes, and the retained availability topic marks the entities
+unavailable while the daemon is down. Configs are republished on every sync
+(idempotent self-healing), and the entities appear in HA after the first sync.
+Set `ha_discovery_prefix` to move them off the default `homeassistant/` topic
+root. Verify with `mosquitto_sub -t 'homeassistant/sensor/#' -v`.
 
 ## Data
 
