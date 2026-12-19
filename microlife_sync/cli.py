@@ -199,6 +199,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"config error: {error}", file=sys.stderr)
         return 2
     _setup_logging(config, args.verbose)
+    if sys.platform == "win32":
+        # aiomqtt/paho-mqtt rely on loop.add_reader/add_writer, which the Windows
+        # default Proactor event loop does not implement; the selector loop does.
+        asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
     try:
         return asyncio.run(_dispatch(args, config))
     except KeyboardInterrupt:
