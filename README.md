@@ -31,6 +31,7 @@ if you want the Pi to win the turn.
 - Raspberry Pi 3 or newer, **Raspberry Pi OS Bookworm** (64-bit recommended).
   Bleak 3.x needs Python ≥ 3.10 and BlueZ ≥ 5.55; Bookworm ships Python 3.11.
 - `bluez` on the host (installed by default on Raspberry Pi OS).
+- For the Docker deployment: Docker Engine + the compose plugin.
 - For development: Python 3.11+ on your dev machine.
 - Optional: an MQTT broker, only if you want publishing.
 
@@ -48,7 +49,9 @@ sudo systemctl restart microlife-sync
 `install.sh` creates a virtualenv in `/opt/microlife-sync`, installs the package,
 creates the data directory `/var/lib/microlife-sync`, seeds
 `/etc/microlife-sync/config.toml` from `deploy/config.toml.example`, and enables the
-`microlife-sync.service` unit (`Restart=on-failure`).
+`microlife-sync.service` unit (`Restart=on-failure`). The unit runs as **root** — the
+BlueZ system bus normally requires it; if your polkit setup allows unprivileged
+`org.bluez` access, set `User=` in the unit file instead.
 
 Verify with:
 
@@ -65,6 +68,14 @@ The container talks to the host's BlueZ through the mounted D-Bus system-bus soc
 no privileged HCI access needed. Pair/bond the monitor **on the host** first; the
 container reuses the host's bond.
 
+**Host prerequisite:** the host's D-Bus daemon refuses connections from any uid with no
+entry in `/etc/passwd`, so create the account matching the container user (uid 900)
+before the first run:
+
+```bash
+sudo useradd -r -u 900 -s /usr/sbin/nologin microlife
+```
+
 ```bash
 cp deploy/config.toml.example deploy/config.toml   # then edit it
 docker compose -f deploy/docker-compose.yml up -d --build
@@ -74,8 +85,9 @@ docker compose -f deploy/docker-compose.yml logs -f
 The compose file uses host networking, mounts `/var/run/dbus/system_bus_socket`,
 keeps the database and exports in the `microlife-data` volume
 (`/var/lib/microlife-sync`), and caps memory at 192 MB (the app idles well below
-60 MB RSS). If BlueZ refuses operations over the mounted socket, escalate to
-`privileged: true` as a last resort.
+60 MB RSS). It also mounts `/etc/localtime` read-only so the container inherits the
+host's timezone — the daemon stamps the monitor's clock with naive *local* time, so a
+UTC container would shift the device clock by the local UTC offset.
 
 To use the prebuilt multi-arch image instead of building locally:
 
