@@ -6,4 +6,4 @@ stores them in SQLite with CSV/JSON export, and optionally publishes them via MQ
 
 from __future__ import annotations
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
