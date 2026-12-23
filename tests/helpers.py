@@ -102,13 +102,19 @@ def bp3gy_frame(records: Sequence[bytes], *, count: int | None = None, slot: int
     return response_frame(bytes(preamble) + b"".join(records))
 
 
-def user_id_frame(slot: int = 1, name1: bytes = b"Anna", name2: bytes = b"Bob") -> bytes:
-    """A "get user id" response: slot byte + two 20-byte names."""
+def user_id_frame(
+    slot: int = 1,
+    name1: bytes = b"Anna",
+    name2: bytes = b"Bob",
+    age1: int = 0,
+    age2: int = 0,
+) -> bytes:
+    """A "get user id" response: slot byte, two 20-byte names, an age byte after each."""
 
     def pad(name: bytes) -> bytes:
         return name.ljust(20, b"\x00")[:20]
 
-    payload = bytes([0x05, slot]) + pad(name1) + b"\x00" + pad(name2)
+    payload = bytes([0x05, slot]) + pad(name1) + bytes([age1]) + pad(name2) + bytes([age2])
     return response_frame(payload)
 
 

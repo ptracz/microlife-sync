@@ -109,12 +109,19 @@ class SyncService:
         device = result.device
         report: MeasurementsReport = result.report
         self._store.insert_raw_frames(device.address, report.raw_frames)
+        user_ids = result.user_ids
+        if user_ids is not None:
+            # Audit-log the raw user-id frame and refresh the stored profiles -
+            # even when this sync found no new measurements.
+            if user_ids.frame is not None:
+                self._store.insert_raw_frames(device.address, [user_ids.frame])
+            self._store.save_users(user_ids)
         if not report.measurements:
             LOGGER.info("%s reports no stored measurements", device.address)
             return SyncSummary(
                 device=device, scanned=1, total=self._store.count(), complete=report.complete
             )
-        user_slot = result.user_ids.selected_slot if result.user_ids else None
+        user_slot = user_ids.selected_slot if user_ids else None
         new = self._store.insert_measurements(
             device.address, device.name, report.measurements, user_slot=user_slot
         )

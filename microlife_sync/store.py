@@ -17,10 +17,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from .protocol import Measurement
+from .protocol import Measurement, UserIds
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS measurements (
@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS raw_frames (
     device_mac TEXT NOT NULL,
     received_at TEXT NOT NULL,
     frame_hex TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+    user_slot INTEGER PRIMARY KEY,
+    name TEXT,
+    age INTEGER,
+    updated_at TEXT NOT NULL
 );
 """
 
@@ -151,6 +157,51 @@ class Store:
             "measured_at DESC, id DESC LIMIT ?"
         )
         return list(self._conn.execute(query, (int(limit),)))
+
+    def save_users(self, user_ids: UserIds) -> int:
+        """Upsert the user profiles the monitor reported; returns rows written.
+
+        The monitor's current answer wins: fields it did not report (or reported
+        as "unset") are stored as NULL.
+        """
+        updated_at = _utc_now()
+        count = 0
+        for slot in sorted(set(user_ids.names) | set(user_ids.ages)):
+            self._conn.execute(
+                "INSERT INTO users (user_slot, name, age, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_slot) DO UPDATE SET"
+                " name = excluded.name, age = excluded.age, updated_at = excluded.updated_at",
+                (slot, user_ids.names.get(slot), user_ids.ages.get(slot), updated_at),
+            )
+            count += 1
+        self._conn.commit()
+        return count
+
+    def users(self) -> list[sqlite3.Row]:
+        """The stored user profiles (names/ages), ordered by slot."""
+        return list(self._conn.execute("SELECT * FROM users ORDER BY user_slot"))
+
+    def averages(self, days: int, *, user_slot: int | None = None) -> list[sqlite3.Row]:
+        """Per-user averages over the measurements of the last ``days`` days.
+
+        The window is relative to the local clock - the same naive-local
+        convention ``measured_at`` is stored in. Rows without a user slot are
+        grouped under NULL.
+        """
+        cutoff = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        query = (
+            "SELECT user_slot, COUNT(*) AS n,"
+            " AVG(systolic) AS avg_systolic, AVG(diastolic) AS avg_diastolic,"
+            " AVG(pulse) AS avg_pulse,"
+            " MIN(measured_at) AS first_at, MAX(measured_at) AS last_at"
+            " FROM measurements WHERE measured_at >= ?"
+        )
+        if user_slot is None:
+            params: tuple[object, ...] = (cutoff,)
+        else:
+            query += " AND user_slot = ?"
+            params = (cutoff, int(user_slot))
+        return list(self._conn.execute(query + " GROUP BY user_slot", params))
 
     def count(self) -> int:
         row = self._conn.execute("SELECT COUNT(*) AS n FROM measurements").fetchone()
