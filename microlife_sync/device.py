@@ -125,6 +125,17 @@ def is_busy_error(error: BaseException) -> bool:
     return any(marker in text for marker in _BUSY_MARKERS)
 
 
+def _error_text(error: BaseException) -> str:
+    """Exception description that never degrades to an empty string.
+
+    Bare ``TimeoutError()`` instances stringify to ``""``, which used to produce
+    log lines like ``connect to <mac> failed: `` with no visible cause (observed
+    on a weak-signal sync, 2026-12-23). Always name the type.
+    """
+    text = str(error)
+    return f"{type(error).__name__}: {text}" if text else type(error).__name__
+
+
 def matches_device(
     address: str,
     name: str | None,
@@ -327,9 +338,10 @@ class Session:
             LOGGER.warning("unparsable user-id response: %s", error)
             return None
         LOGGER.info(
-            "monitor user ids: selected slot %s, names %s",
+            "monitor user ids: selected slot %s, names %s, ages %s",
             user_ids.selected_slot,
             user_ids.names or "-",
+            user_ids.ages or "-",
         )
         return user_ids
 
@@ -339,7 +351,7 @@ class Session:
             await self._send(cmd_disconnect())
             await asyncio.sleep(COMMAND_DELAY)
         except Exception as error:  # best effort: the link is torn down anyway
-            LOGGER.debug("session-end frame failed: %s", error)
+            LOGGER.debug("session-end frame failed: %s", _error_text(error))
 
 
 def _is_user_id_response(frame: bytes) -> bool:
@@ -437,8 +449,10 @@ class BleakDevice:
         except Exception as error:
             await _safe_disconnect(client)
             if is_busy_error(error):
-                raise DeviceBusyError(f"{device.address}: {error}") from error
-            raise DeviceError(f"connect to {device.address} failed: {error}") from error
+                raise DeviceBusyError(f"{device.address}: {_error_text(error)}") from error
+            raise DeviceError(
+                f"connect to {device.address} failed: {_error_text(error)}"
+            ) from error
         try:
             _verify_service(client, self._cfg.service_uuid)
             session = Session(
@@ -463,7 +477,7 @@ async def _safe_disconnect(client: BleakClient) -> None:
         if client.is_connected:
             await client.disconnect()
     except Exception as error:  # pragma: no cover - defensive
-        LOGGER.debug("disconnect failed: %s", error)
+        LOGGER.debug("disconnect failed: %s", _error_text(error))
 
 
 def _verify_service(client: BleakClient, service_uuid: str) -> None:
@@ -482,8 +496,14 @@ def _retryable(error: BaseException) -> bool:
 
 
 def _log_retry(state: RetryCallState) -> None:
+    outcome = state.outcome
+    exception: BaseException | None = None
+    if outcome is not None and outcome.failed:  # tenacity's Future: failed is a property
+        exception = outcome.exception()
+    reason = _error_text(exception) if exception is not None else "unknown error"
     LOGGER.warning(
-        "sync attempt %d failed; retrying in %.1fs",
+        "sync attempt %d failed (%s); retrying in %.1fs",
         state.attempt_number,
+        reason,
         state.upcoming_sleep,
     )
