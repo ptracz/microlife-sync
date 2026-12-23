@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "microlife-sync"
-version = "0.3.1"
+version = "0.3.2"
 description = "Monitor and automatically sync measurements from a Microlife BP B6 Connect blood pressure monitor over Bluetooth LE (Raspberry Pi 3 / Docker), with local SQLite+CSV/JSON storage and optional MQTT publishing."
 readme = "README.md"
 requires-python = ">=3.11"
