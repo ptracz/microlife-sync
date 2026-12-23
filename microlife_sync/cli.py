@@ -7,6 +7,7 @@ Subcommands::
     microlife-sync sync [--once]            one scan+sync cycle
     microlife-sync daemon                   watch loop (systemd / Docker CMD)
     microlife-sync list [--last N]          show recent measurements from the store
+    microlife-sync stats [--days N]         per-user averages over a recent window
     microlife-sync version                  print the version
 
 Exit codes: 0 success, 1 no monitor found / command failed, 2 config error.
@@ -60,6 +61,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_list = sub.add_parser("list", help="show stored measurements")
     p_list.add_argument("--last", type=int, default=20, metavar="N", help="rows to show")
+
+    p_stats = sub.add_parser("stats", help="per-user averages over a recent window")
+    p_stats.add_argument("--days", type=int, default=28, metavar="N", help="window in days")
+    p_stats.add_argument("--user", type=int, default=None, metavar="N", help="only this slot")
 
     sub.add_parser("version", help="print the version and exit")
     return parser
@@ -167,6 +172,32 @@ def _cmd_list(args: argparse.Namespace, config: AppConfig) -> int:
     return 0
 
 
+def _cmd_stats(args: argparse.Namespace, config: AppConfig) -> int:
+    days = max(1, args.days)
+    with Store(config.storage.db_path) as store:
+        rows = store.averages(days, user_slot=args.user)
+        if not rows:
+            print(f"No measurements in the last {days} day(s).")
+            return 0
+        names = {row["user_slot"]: row["name"] for row in store.users() if row["name"]}
+        print(
+            f"{'user':>4}  {'name':<21} {'n':>3}  {'avg sys':>7}  {'avg dia':>7}"
+            f"  {'avg pulse':>9}  first .. last"
+        )
+        for row in rows:
+            slot = row["user_slot"]
+            slot_text = str(slot) if slot is not None else "-"
+            name = names.get(slot, "") if slot is not None else ""
+            first = (row["first_at"] or "?")[:16]
+            last = (row["last_at"] or "?")[:16]
+            print(
+                f"{slot_text:>4}  {name:<21} {row['n']:>3}"
+                f"  {row['avg_systolic']:>7.1f}  {row['avg_diastolic']:>7.1f}"
+                f"  {row['avg_pulse']:>9.1f}  {first} .. {last}"
+            )
+    return 0
+
+
 def _setup_logging(config: AppConfig, verbose: bool) -> None:
     level = "DEBUG" if verbose else getattr(logging, config.log_level, logging.INFO)
     logging.basicConfig(
@@ -179,6 +210,8 @@ def _setup_logging(config: AppConfig, verbose: bool) -> None:
 async def _dispatch(args: argparse.Namespace, config: AppConfig) -> int:
     if args.command == "list":
         return _cmd_list(args, config)
+    if args.command == "stats":
+        return _cmd_stats(args, config)
     handlers = {
         "scan": _cmd_scan,
         "gatt-dump": _cmd_gatt_dump,

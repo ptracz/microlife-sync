@@ -105,6 +105,7 @@ microlife-sync [--config PATH] [-v] <command>
   sync [--once]              one scan + sync cycle, print a summary
   daemon                     watch for the monitor and sync continuously
   list [--last N]            show the N most recent stored measurements
+  stats [--days N] [--user N] per-user averages over the last N days (default 28)
   version                    print the version and exit
 ```
 
@@ -173,7 +174,8 @@ root. Verify with `mosquitto_sub -t 'homeassistant/sensor/#' -v`.
 - **SQLite** `measurements` table: id, device MAC/name, user slot, measured_at,
   systolic, diastolic, pulse, afib, ihb, flag, layout, `raw_hex` (NOT NULL, unique —
   this is the dedupe key), synced_at. A `raw_frames` audit table stores every
-  response frame verbatim.
+  response frame verbatim (including the user-id answers). A `users` table keeps
+  the profiles the monitor reports: slot, name, age.
 - **CSV/JSON exports** are rewritten after each sync with all columns; only genuinely
   new rows appear (re-syncing never duplicates).
 
