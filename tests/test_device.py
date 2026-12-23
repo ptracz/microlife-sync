@@ -37,6 +37,7 @@ from microlife_sync.device import (
     Session,
     SyncResult,
     UnsupportedServiceError,
+    _error_text,
     _is_user_id_response,
     _retryable,
     _safe_disconnect,
@@ -67,6 +68,13 @@ def test_is_busy_error_markers() -> None:
     assert is_busy_error(RuntimeError("device already connected")) is True
     assert is_busy_error(DeviceTimeoutError("timed out")) is False
     assert is_busy_error(RuntimeError("something else")) is False
+
+
+def test_error_text_names_bare_exceptions() -> None:
+    # A bare TimeoutError stringifies to "" - the type name must still show
+    # (an empty cause made a weak-signal sync failure hard to diagnose).
+    assert _error_text(TimeoutError()) == "TimeoutError"
+    assert _error_text(OSError("link down")) == "OSError: link down"
 
 
 def test_matches_device_pinned_mac_wins() -> None:
@@ -273,18 +281,22 @@ async def test_session_get_user_ids(caplog: pytest.LogCaptureFixture) -> None:
     client = FakeClient()
     session = Session(client, scan_cfg=FAST)
     await session.subscribe()
+    frame = user_id_frame(2, b"Eva", b"Adam", age1=50, age2=60)
     task = asyncio.create_task(session.get_user_ids())
     await client.wait_for_writes(1)
-    client.deliver(user_id_frame(2, b"Eva", b"Adam"))
+    client.deliver(frame)
     with caplog.at_level("INFO", logger="microlife_sync.device"):
         ids = await asyncio.wait_for(task, timeout=3)
     assert ids is not None
     assert ids.selected_slot == 2
     assert ids.names == {1: "Eva", 2: "Adam"}
+    assert ids.ages == {1: 50, 2: 60}
+    assert ids.frame == frame
     assert client.writes == [cmd_get_user_id()]
-    # the decoded names are logged so they are visible in the sync output
+    # the decoded names and ages are logged so they are visible in the sync output
     assert "slot 2" in caplog.text
     assert "Eva" in caplog.text and "Adam" in caplog.text
+    assert "50" in caplog.text and "60" in caplog.text
 
 
 async def test_session_get_user_ids_timeout_returns_none(
@@ -406,6 +418,7 @@ async def test_sync_retries_transient_failure_then_succeeds(
         await device.sync(TEST_DEVICE)
     assert device.calls == 2
     assert "sync attempt 1 failed" in caplog.text
+    assert "DeviceTimeoutError: monitor vanished" in caplog.text
 
 
 async def test_sync_reraises_last_failure_after_exhausting_attempts() -> None:
