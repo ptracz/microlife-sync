@@ -181,6 +181,15 @@ class Store:
         """The stored user profiles (names/ages), ordered by slot."""
         return list(self._conn.execute("SELECT * FROM users ORDER BY user_slot"))
 
+    def user_name(self, user_slot: int) -> str | None:
+        """The stored name for one user slot, or None when unset/unknown."""
+        row = self._conn.execute(
+            "SELECT name FROM users WHERE user_slot = ?", (int(user_slot),)
+        ).fetchone()
+        if row is None or row["name"] is None:
+            return None
+        return str(row["name"])
+
     def averages(self, days: int, *, user_slot: int | None = None) -> list[sqlite3.Row]:
         """Per-user averages over the measurements of the last ``days`` days.
 

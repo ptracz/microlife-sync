@@ -159,15 +159,19 @@ mosquitto_sub -t 'microlife/#' -v
 
 With `ha_discovery = true` in `[mqtt]`, the daemon also publishes retained
 discovery configs, and Home Assistant creates a **Microlife BP monitor** device
-with four sensors automatically: Systolic and Diastolic (mmHg) and Pulse (bpm),
-all `state_class: measurement` so history and long-term statistics work out of
-the box, plus a Measured at timestamp sensor. Each sensor reads the same JSON
-measurement topic via `value_template`; user slot, AFib, IHB and MAM arrive as
-entity attributes, and the retained availability topic marks the entities
-unavailable while the daemon is down. Configs are republished on every sync
-(idempotent self-healing), and the entities appear in HA after the first sync.
-Set `ha_discovery_prefix` to move them off the default `homeassistant/` topic
-root. Verify with `mosquitto_sub -t 'homeassistant/sensor/#' -v`.
+automatically: Systolic and Diastolic (mmHg) and Pulse (bpm) sensors, all
+`state_class: measurement` so history and long-term statistics work out of the
+box, a Measured at timestamp sensor, a User sensor (the stored profile name
+when known, otherwise the slot number 1/2), and binary sensors for the decoded
+health flags - AFib and Irregular heartbeat (both `device_class: problem`) and
+MAM (Microlife Average Mode). Every entity reads the same JSON measurement
+topic via `value_template` (the payload's `user` field carries the resolved
+name); the user slot and health flags also arrive as sensor attributes, and
+the retained availability topic marks the entities unavailable while the
+daemon is down. Configs are republished on every sync (idempotent self-healing),
+and the entities appear in HA after the first sync. Set `ha_discovery_prefix`
+to move them off the default `homeassistant/` topic root. Verify with
+`mosquitto_sub -t 'homeassistant/#' -v`.
 
 ## Data
 

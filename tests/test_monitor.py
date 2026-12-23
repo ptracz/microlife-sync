@@ -34,9 +34,12 @@ OTHER_DEVICE = DiscoveredDevice(address="11:22:33:44:55:66", name="BP B6", rssi=
 
 
 def result_with_report(
-    report, slot: int | None = None, device: DiscoveredDevice = TEST_DEVICE
+    report,
+    slot: int | None = None,
+    device: DiscoveredDevice = TEST_DEVICE,
+    names: dict[int, str] | None = None,
 ) -> SyncResult:
-    user_ids = UserIds(slot, {}) if slot is not None else None
+    user_ids = UserIds(slot, names or {}) if slot is not None else None
     return SyncResult(device, report, user_ids)
 
 
@@ -102,7 +105,7 @@ async def test_sync_once_stores_exports_publishes(build, tmp_path: Path) -> None
 
     csv_lines = (tmp_path / "measurements.csv").read_text(encoding="utf-8").splitlines()
     assert len(csv_lines) == 3  # header + two rows
-    assert publisher.measurements == [(TEST_DEVICE.address, [m1, m2], TEST_DEVICE.name, 2)]
+    assert publisher.measurements == [(TEST_DEVICE.address, [m1, m2], TEST_DEVICE.name, 2, None)]
     assert device.sync_calls == [TEST_DEVICE]
 
 
@@ -116,7 +119,7 @@ async def test_sync_once_is_idempotent(build) -> None:
     assert second.total == 1
     assert second.published == 0
     assert store.count() == 1
-    assert publisher.measurements[1] == (TEST_DEVICE.address, [], TEST_DEVICE.name, None)
+    assert publisher.measurements[1] == (TEST_DEVICE.address, [], TEST_DEVICE.name, None, None)
     assert "no new measurements" in second.describe()
 
 
@@ -125,6 +128,37 @@ async def test_sync_once_stores_selected_user_slot(build, tmp_path: Path) -> Non
     svc, _device, _publisher, store = build([TEST_DEVICE], [sync_result([m], slot=1)])
     await svc.sync_once()
     assert store.rows()[0]["user_slot"] == 1
+
+
+async def test_sync_once_publishes_resolved_user_name(build) -> None:
+    m1 = make_measurement(120, 80, 70, datetime(2026, 3, 15, 9, 30))
+    m2 = make_measurement(121, 81, 71, datetime(2026, 3, 16, 9, 30))
+    svc, _device, publisher, store = build(
+        [TEST_DEVICE],
+        [
+            result_with_report(make_report([m1]), slot=1, names={1: "Anna"}),
+            sync_result([m2], slot=1),
+        ],
+    )
+    await svc.sync_once()
+    await svc.sync_once()
+    # The name rides along with the profile in the first sync and is read back
+    # from the store afterwards - both publishes carry it in the JSON.
+    assert publisher.measurements[0] == (
+        TEST_DEVICE.address,
+        [m1],
+        TEST_DEVICE.name,
+        1,
+        "Anna",
+    )
+    assert publisher.measurements[1] == (
+        TEST_DEVICE.address,
+        [m2],
+        TEST_DEVICE.name,
+        1,
+        "Anna",
+    )
+    assert store.users()[0]["name"] == "Anna"
 
 
 async def test_sync_once_user_ids_without_slot_stores_null(build, tmp_path: Path) -> None:

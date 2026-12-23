@@ -221,7 +221,9 @@ class FakePublisher:
     """Records publisher calls instead of talking to a broker."""
 
     def __init__(self) -> None:
-        self.measurements: list[tuple[str, list[Measurement], str | None, int | None]] = []
+        self.measurements: list[
+            tuple[str, list[Measurement], str | None, int | None, str | None]
+        ] = []
         self.availability: list[tuple[str | None, bool]] = []
         self.enabled = True
 
@@ -232,8 +234,11 @@ class FakePublisher:
         *,
         device_name: str | None = None,
         user_slot: int | None = None,
+        user_name: str | None = None,
     ) -> int:
-        self.measurements.append((device_mac, list(measurements), device_name, user_slot))
+        self.measurements.append(
+            (device_mac, list(measurements), device_name, user_slot, user_name)
+        )
         return len(measurements)
 
     async def publish_availability(self, device_mac: str | None, online: bool) -> None:

@@ -122,12 +122,17 @@ class SyncService:
                 device=device, scanned=1, total=self._store.count(), complete=report.complete
             )
         user_slot = user_ids.selected_slot if user_ids else None
+        user_name = self._store.user_name(user_slot) if user_slot is not None else None
         new = self._store.insert_measurements(
             device.address, device.name, report.measurements, user_slot=user_slot
         )
         csv_rows, json_rows = self._exporter.dump(self._store.rows())
         published = await self._publisher.publish_measurements(
-            device.address, new, device_name=device.name, user_slot=user_slot
+            device.address,
+            new,
+            device_name=device.name,
+            user_slot=user_slot,
+            user_name=user_name,
         )
         LOGGER.info(
             "synced %s: %d new of %d decoded, %d total (csv %d, json %d, mqtt %d)%s",

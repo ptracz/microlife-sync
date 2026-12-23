@@ -28,6 +28,7 @@ def measurement_payload(
     device_mac: str,
     device_name: str | None = None,
     user_slot: int | None = None,
+    user_name: str | None = None,
     synced_at: str | None = None,
 ) -> dict[str, Any]:
     """Build the JSON payload for one measurement (pure, unit-testable)."""
@@ -39,6 +40,7 @@ def measurement_payload(
         if measurement.measured_at
         else None,
         "user_slot": slot,
+        "user": user_name,
         "systolic": measurement.systolic,
         "diastolic": measurement.diastolic,
         "pulse": measurement.pulse,
@@ -62,10 +64,13 @@ def ha_discovery_configs(
 ) -> list[tuple[str, dict[str, Any]]]:
     """Build Home Assistant MQTT discovery configs (pure, unit-testable).
 
-    One retained config per sensor makes HA create the entities automatically.
-    All sensors read the same measurement JSON via ``value_template``; the
-    publisher's retained availability topic drives each entity's availability,
-    and user slot / AFib / IHB / MAM travel as entity attributes.
+    One retained config per entity makes HA create the entities automatically:
+    sensors for systolic, diastolic, pulse, measured_at and the user, plus
+    binary sensors for the AFib, irregular-heartbeat (IHB) and MAM (Microlife
+    Average Mode) flags. Every entity reads the same measurement JSON via
+    ``value_template``; the publisher's retained availability topic drives
+    each entity's availability, and the user slot and health flags also
+    travel as sensor attributes.
     """
     device = {
         "identifiers": [f"microlife_{slug}"],
@@ -76,49 +81,92 @@ def ha_discovery_configs(
         "{{ {'user_slot': value_json.user_slot, 'afib': value_json.afib,"
         " 'ihb': value_json.ihb, 'mam': value_json.mam} }}"
     )
-    specs = (
-        (
-            "systolic",
-            "Systolic",
-            "{{ value_json.systolic }}",
-            {"unit_of_measurement": "mmHg", "state_class": "measurement"},
-        ),
-        (
-            "diastolic",
-            "Diastolic",
-            "{{ value_json.diastolic }}",
-            {"unit_of_measurement": "mmHg", "state_class": "measurement"},
-        ),
-        (
-            "pulse",
-            "Pulse",
-            "{{ value_json.pulse }}",
-            {"unit_of_measurement": "bpm", "state_class": "measurement"},
-        ),
-        (
-            "measured_at",
-            "Measured at",
-            "{{ value_json.measured_at }}",
-            {"device_class": "timestamp"},
-        ),
-    )
-    configs: list[tuple[str, dict[str, Any]]] = []
-    for suffix, name, template, extra in specs:
-        payload = {
+
+    def entity(
+        kind: str, suffix: str, name: str, template: str, **extra: object
+    ) -> tuple[str, dict[str, Any]]:
+        payload: dict[str, Any] = {
             "name": name,
             "unique_id": f"{slug}_{suffix}",
             "object_id": f"{slug}_{suffix}",
             "state_topic": state_topic,
             "value_template": template,
-            "json_attributes_template": attributes,
             "availability_topic": availability_topic,
             "payload_available": "online",
             "payload_not_available": "offline",
             "device": device,
             **extra,
         }
-        configs.append((f"{discovery_prefix}/sensor/{slug}/{suffix}/config", payload))
-    return configs
+        return f"{discovery_prefix}/{kind}/{slug}/{suffix}/config", payload
+
+    on_off = {"payload_on": "ON", "payload_off": "OFF"}
+    return [
+        entity(
+            "sensor",
+            "systolic",
+            "Systolic",
+            "{{ value_json.systolic }}",
+            unit_of_measurement="mmHg",
+            state_class="measurement",
+            json_attributes_template=attributes,
+        ),
+        entity(
+            "sensor",
+            "diastolic",
+            "Diastolic",
+            "{{ value_json.diastolic }}",
+            unit_of_measurement="mmHg",
+            state_class="measurement",
+            json_attributes_template=attributes,
+        ),
+        entity(
+            "sensor",
+            "pulse",
+            "Pulse",
+            "{{ value_json.pulse }}",
+            unit_of_measurement="bpm",
+            state_class="measurement",
+            json_attributes_template=attributes,
+        ),
+        entity(
+            "sensor",
+            "measured_at",
+            "Measured at",
+            "{{ value_json.measured_at }}",
+            device_class="timestamp",
+            json_attributes_template=attributes,
+        ),
+        entity(
+            "sensor",
+            "user",
+            "User",
+            "{{ value_json.user or value_json.user_slot or 'unknown' }}",
+            icon="mdi:account",
+        ),
+        entity(
+            "binary_sensor",
+            "afib",
+            "AFib",
+            "{{ 'ON' if value_json.afib else 'OFF' }}",
+            device_class="problem",
+            **on_off,
+        ),
+        entity(
+            "binary_sensor",
+            "ihb",
+            "Irregular heartbeat",
+            "{{ 'ON' if value_json.ihb else 'OFF' }}",
+            device_class="problem",
+            **on_off,
+        ),
+        entity(
+            "binary_sensor",
+            "mam",
+            "MAM",
+            "{{ 'ON' if value_json.mam else 'OFF' }}",
+            **on_off,
+        ),
+    ]
 
 
 class MqttPublisher:
@@ -151,6 +199,7 @@ class MqttPublisher:
         *,
         device_name: str | None = None,
         user_slot: int | None = None,
+        user_name: str | None = None,
     ) -> int:
         """Publish one JSON message per measurement; returns the count published."""
         config = self._config
@@ -190,6 +239,7 @@ class MqttPublisher:
                     device_mac=device_mac,
                     device_name=device_name,
                     user_slot=user_slot,
+                    user_name=user_name,
                 )
                 await client.publish(
                     topic,

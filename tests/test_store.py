@@ -189,6 +189,13 @@ def test_save_users_empty_writes_nothing(store: Store) -> None:
     assert store.users() == []
 
 
+def test_user_name_lookup(store: Store) -> None:
+    store.save_users(UserIds(1, {1: "Anna", 2: None}, {1: 67, 2: 45}))
+    assert store.user_name(1) == "Anna"
+    assert store.user_name(2) is None  # slot known, name never set
+    assert store.user_name(3) is None  # unknown slot
+
+
 # --- averages ----------------------------------------------------------------------------------
 
 
