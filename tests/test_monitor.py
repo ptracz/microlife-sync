@@ -14,6 +14,7 @@ from helpers import (
     empty_report,
     make_measurement,
     make_report,
+    user_id_frame,
 )
 
 from microlife_sync.config import AppConfig, DeviceConfig, ScanConfig, StorageConfig
@@ -144,6 +145,39 @@ async def test_sync_once_empty_report_stores_nothing(build) -> None:
     assert summary.describe().endswith("no new measurements (0 stored)")
     assert publisher.measurements == []  # nothing new to publish
     assert store.count() == 0
+
+
+async def test_sync_once_stores_user_profiles(build) -> None:
+    m = make_measurement()
+    user_ids = UserIds(1, {1: "Anna", 2: "Bob"}, {1: 67, 2: 45})
+    result = SyncResult(TEST_DEVICE, make_report([m]), user_ids)
+    svc, _device, _publisher, store = build([TEST_DEVICE], [result])
+    await svc.sync_once()
+    rows = store.users()
+    assert [(r["user_slot"], r["name"], r["age"]) for r in rows] == [
+        (1, "Anna", 67),
+        (2, "Bob", 45),
+    ]
+
+
+async def test_sync_once_refreshes_profiles_without_new_measurements(build) -> None:
+    # A sync that stored nothing must still keep the user profiles current.
+    result = SyncResult(TEST_DEVICE, empty_report(), UserIds(1, {1: "Anna"}, {1: 67}))
+    svc, _device, _publisher, store = build([TEST_DEVICE], [result])
+    summary = await svc.sync_once()
+    assert summary.stored == 0
+    assert store.count() == 0
+    assert [(r["user_slot"], r["name"], r["age"]) for r in store.users()] == [(1, "Anna", 67)]
+
+
+async def test_sync_once_audit_logs_the_user_id_frame(build) -> None:
+    m = make_measurement()
+    user_ids = UserIds(1, {1: "Anna", 2: "Bob"}, {}, user_id_frame())
+    result = SyncResult(TEST_DEVICE, make_report([m]), user_ids)
+    svc, _device, _publisher, store = build([TEST_DEVICE], [result])
+    await svc.sync_once()
+    frames = store._conn.execute("SELECT COUNT(*) FROM raw_frames").fetchone()[0]
+    assert frames == 2  # the report's dummy frame + the raw user-id response
 
 
 async def test_sync_once_busy_device_is_skipped(build) -> None:

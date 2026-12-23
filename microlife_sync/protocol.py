@@ -73,7 +73,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from typing import Final
@@ -147,7 +147,10 @@ USER_ID_PAYLOAD_OFFSET: Final = 4
 USER_SLOT_OFFSET: Final = 1
 MAX_ID_LENGTH: Final = 20
 USER1_NAME_OFFSET: Final = 2
+USER1_AGE_OFFSET: Final = 22  # age byte directly after the first name
 USER2_NAME_OFFSET: Final = 23
+USER2_AGE_OFFSET: Final = 43  # age byte directly after the second name
+MAX_USER_AGE: Final = 150  # stored ages outside 1..MAX_USER_AGE count as "unset"
 
 
 class ProtocolError(Exception):
@@ -316,6 +319,8 @@ class UserIds:
 
     selected_slot: int | None
     names: dict[int, str]
+    ages: dict[int, int] = field(default_factory=dict)  # slot -> age; unset slots absent
+    frame: bytes | None = None  # the raw response frame, kept for the audit log
 
 
 def _printable_name(data: bytes) -> str:
@@ -323,21 +328,37 @@ def _printable_name(data: bytes) -> str:
     return "".join(chr(b) for b in data if 0x20 <= b < 0x80).strip()
 
 
+# (slot, name offset, age offset) per stored user
+_USER_SLOTS: Final = (
+    (1, USER1_NAME_OFFSET, USER1_AGE_OFFSET),
+    (2, USER2_NAME_OFFSET, USER2_AGE_OFFSET),
+)
+
+
 def parse_user_ids(frame: bytes) -> UserIds:
-    """Decode a "get user id" response frame (checksum must already be verified)."""
+    """Decode a "get user id" response frame (checksum must already be verified).
+
+    Fields are parsed defensively: a frame too short to hold an age byte simply
+    omits it, and an age outside ``1..MAX_USER_AGE`` counts as "unset" (the
+    device stores 0 when no age was entered). The raw frame rides along on the
+    result so callers can audit-log it.
+    """
     verify_frame(frame)
     payload = frame[USER_ID_PAYLOAD_OFFSET:-1]
     selected: int | None = None
     if len(payload) > USER_SLOT_OFFSET and payload[USER_SLOT_OFFSET] in (1, 2):
         selected = int(payload[USER_SLOT_OFFSET])
     names: dict[int, str] = {}
-    name1 = _printable_name(payload[USER1_NAME_OFFSET : USER1_NAME_OFFSET + MAX_ID_LENGTH])
-    name2 = _printable_name(payload[USER2_NAME_OFFSET : USER2_NAME_OFFSET + MAX_ID_LENGTH])
-    if name1:
-        names[1] = name1
-    if name2:
-        names[2] = name2
-    return UserIds(selected, names)
+    ages: dict[int, int] = {}
+    for slot, name_offset, age_offset in _USER_SLOTS:
+        name = _printable_name(payload[name_offset : name_offset + MAX_ID_LENGTH])
+        if name:
+            names[slot] = name
+        if age_offset < len(payload):
+            age = payload[age_offset]
+            if 0 < age <= MAX_USER_AGE:
+                ages[slot] = age
+    return UserIds(selected, names, ages, frame)
 
 
 def _validate_values(systolic: int, diastolic: int, pulse: int) -> bool:

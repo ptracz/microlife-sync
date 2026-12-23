@@ -1,13 +1,13 @@
 """Store tests: dedupe, audit frames, ordering, context manager."""
 
 import sqlite3
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
 from helpers import make_measurement
 
-from microlife_sync.protocol import RecordLayout
+from microlife_sync.protocol import RecordLayout, UserIds
 from microlife_sync.store import Store
 
 
@@ -159,6 +159,92 @@ def test_recent_returns_newest_first(store: Store) -> None:
     )
     recent = store.recent(2)
     assert [r["raw_hex"] for r in recent] == [b"\x02".hex(), b"\x01".hex()]
+
+
+# --- user profiles ----------------------------------------------------------------------------
+
+
+def test_save_users_inserts_profiles(store: Store) -> None:
+    written = store.save_users(UserIds(1, {1: "Anna", 2: "Bob"}, {1: 67, 2: 45}))
+    assert written == 2
+    rows = store.users()
+    assert [(r["user_slot"], r["name"], r["age"]) for r in rows] == [
+        (1, "Anna", 67),
+        (2, "Bob", 45),
+    ]
+    assert all(r["updated_at"] for r in rows)
+
+
+def test_save_users_overwrites_with_the_current_answer(store: Store) -> None:
+    store.save_users(UserIds(1, {1: "Anna"}, {1: 67}))
+    store.save_users(UserIds(1, {1: "Anna K"}))  # no ages in this answer
+    rows = store.users()
+    assert len(rows) == 1
+    assert rows[0]["name"] == "Anna K"
+    assert rows[0]["age"] is None
+
+
+def test_save_users_empty_writes_nothing(store: Store) -> None:
+    assert store.save_users(UserIds(None, {}, {})) == 0
+    assert store.users() == []
+
+
+# --- averages ----------------------------------------------------------------------------------
+
+
+def test_averages_respects_the_window(store: Store) -> None:
+    now = datetime.now()
+    store.insert_measurements(
+        "AA:BB",
+        "BP",
+        [
+            make_measurement(120, 80, 70, now - timedelta(days=1), raw=b"\x01"),
+            make_measurement(140, 90, 80, now - timedelta(days=100), raw=b"\x02"),
+        ],
+    )
+    rows = store.averages(28)
+    assert len(rows) == 1
+    assert rows[0]["n"] == 1
+    assert (rows[0]["avg_systolic"], rows[0]["avg_diastolic"], rows[0]["avg_pulse"]) == (
+        120.0,
+        80.0,
+        70.0,
+    )
+    wide = store.averages(365)
+    assert wide[0]["n"] == 2
+    assert wide[0]["avg_systolic"] == 130.0
+
+
+def test_averages_groups_by_user_and_honours_the_filter(store: Store) -> None:
+    now = datetime.now()
+    store.insert_measurements(
+        "AA:BB",
+        "BP",
+        [
+            make_measurement(120, 80, 70, now - timedelta(days=1), user_slot=1, raw=b"\x01"),
+            make_measurement(130, 85, 75, now - timedelta(days=2), user_slot=1, raw=b"\x02"),
+            make_measurement(110, 70, 60, now - timedelta(days=3), user_slot=2, raw=b"\x03"),
+        ],
+    )
+    rows = store.averages(28)
+    assert [(r["user_slot"], r["n"]) for r in rows] == [(1, 2), (2, 1)]
+    only_two = store.averages(28, user_slot=2)
+    assert len(only_two) == 1
+    assert only_two[0]["avg_systolic"] == 110.0
+
+
+def test_averages_groups_null_user_slot(store: Store) -> None:
+    now = datetime.now()
+    store.insert_measurements(
+        "AA:BB", "BP", [make_measurement(when=now - timedelta(days=1), raw=b"\x01")]
+    )
+    rows = store.averages(28)
+    assert len(rows) == 1
+    assert rows[0]["user_slot"] is None
+
+
+def test_averages_empty_store(store: Store) -> None:
+    assert store.averages(28) == []
 
 
 def test_context_manager_closes(store_path: Path) -> None:

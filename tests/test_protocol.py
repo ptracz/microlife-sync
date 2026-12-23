@@ -431,6 +431,25 @@ def test_parse_user_ids_strips_non_printable() -> None:
     assert ids.names == {1: "Ana", 2: "Bb"}
 
 
+def test_parse_user_ids_ages() -> None:
+    ids = parse_user_ids(user_id_frame(1, b"Anna", b"Bob", age1=67, age2=45))
+    assert ids.ages == {1: 67, 2: 45}
+    assert ids.names == {1: "Anna", 2: "Bob"}
+
+
+def test_parse_user_ids_unset_and_implausible_ages_are_skipped() -> None:
+    # 0 means "unset" on the device; absurd values are noise.
+    ids = parse_user_ids(user_id_frame(1, b"Anna", b"Bob", age1=0, age2=255))
+    assert ids.ages == {}
+
+
+def test_parse_user_ids_keeps_the_raw_frame() -> None:
+    frame = user_id_frame(2, b"Eva", b"Adam", age1=33, age2=44)
+    ids = parse_user_ids(frame)
+    assert ids.frame == frame
+    assert ids.selected_slot == 2
+
+
 def test_parse_user_ids_rejects_bad_checksum() -> None:
     frame = bytearray(user_id_frame())
     frame[-1] ^= 0xFF
@@ -439,10 +458,11 @@ def test_parse_user_ids_rejects_bad_checksum() -> None:
 
 
 def test_parse_user_ids_minimal_frame() -> None:
-    # Only the command echo and slot byte; names simply absent.
+    # Only the command echo and slot byte; names and ages simply absent.
     ids = parse_user_ids(response_frame(bytes([0x05, 0x02])))
     assert ids.selected_slot == 2
     assert ids.names == {}
+    assert ids.ages == {}
 
 
 # --- dataclasses ------------------------------------------------------------------------------
