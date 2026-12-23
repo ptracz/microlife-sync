@@ -73,7 +73,7 @@ def test_measurement_payload_fields() -> None:
     assert payload == {
         "device": "BP B6",
         "mac": "AA:BB:CC:DD:EE:FF",
-        "measured_at": "2026-03-15 09:30:00",
+        "measured_at": "2026-03-15T09:30:00",
         "user_slot": 1,
         "user": None,
         "systolic": 135,

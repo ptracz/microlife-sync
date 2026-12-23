@@ -431,6 +431,22 @@ def test_parse_user_ids_strips_non_printable() -> None:
     assert ids.names == {1: "Ana", 2: "Bb"}
 
 
+def test_parse_user_ids_trims_zero_padding() -> None:
+    # A live B6 Connect pads the 20-byte name fields with ASCII zeros and
+    # stores device tokens when no human name was entered (captured 2026-12-23).
+    frame = user_id_frame(
+        1, name1=b"342916798CQ000000000", name2=b"010490247HU000000000", age1=26, age2=88
+    )
+    ids = parse_user_ids(frame)
+    assert ids.names == {1: "342916798CQ", 2: "010490247HU"}
+    assert ids.ages == {1: 26, 2: 88}
+
+
+def test_parse_user_ids_fully_zero_names_are_unset() -> None:
+    ids = parse_user_ids(user_id_frame(1, b"0" * 20, b"0" * 20))
+    assert ids.names == {}
+
+
 def test_parse_user_ids_ages() -> None:
     ids = parse_user_ids(user_id_frame(1, b"Anna", b"Bob", age1=67, age2=45))
     assert ids.ages == {1: 67, 2: 45}
