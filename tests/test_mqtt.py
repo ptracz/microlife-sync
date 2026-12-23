@@ -1,6 +1,7 @@
 """MQTT publisher tests: payloads, topics, HA discovery, disabled no-op, fake aiomqtt."""
 
 import json
+import re
 import sys
 import types
 from collections.abc import Iterator
@@ -73,7 +74,7 @@ def test_measurement_payload_fields() -> None:
     assert payload == {
         "device": "BP B6",
         "mac": "AA:BB:CC:DD:EE:FF",
-        "measured_at": "2026-03-15T09:30:00",
+        "measured_at": DEFAULT_WHEN.astimezone().isoformat(),
         "user_slot": 1,
         "user": None,
         "systolic": 135,
@@ -88,6 +89,15 @@ def test_measurement_payload_fields() -> None:
         "synced_at": "2026-01-01T00:00:00+00:00",
     }
     json.dumps(payload)  # must be serializable
+
+
+def test_measurement_payload_measured_at_is_timezone_aware() -> None:
+    # Live HA showed 'unavailable' for the naive ISO state; the payload must
+    # carry an explicit UTC offset on every runner timezone.
+    payload = measurement_payload(make_measurement(), device_mac="AA")
+    measured_at = payload["measured_at"]
+    assert isinstance(measured_at, str)
+    assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}", measured_at)
 
 
 def test_measurement_payload_symbol_passthrough() -> None:
