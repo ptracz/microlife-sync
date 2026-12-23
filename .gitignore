@@ -24,6 +24,9 @@ config.toml
 # Local working docs (kept out of the repo)
 plan.md
 
+# Secrets — never commit (RPi host + MQTT credentials; local testing only)
+secrets.md
+
 # OS / editor
 .DS_Store
 Thumbs.db
