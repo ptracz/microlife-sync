@@ -75,6 +75,7 @@ def test_measurement_payload_fields() -> None:
         "mac": "AA:BB:CC:DD:EE:FF",
         "measured_at": "2026-03-15 09:30:00",
         "user_slot": 1,
+        "user": None,
         "systolic": 135,
         "diastolic": 88,
         "pulse": 72,
@@ -99,6 +100,12 @@ def test_measurement_payload_slot_argument_wins() -> None:
     m = make_measurement(user_slot=1)
     assert measurement_payload(m, device_mac="AA", user_slot=2)["user_slot"] == 2
     assert measurement_payload(m, device_mac="AA")["user_slot"] == 1
+
+
+def test_measurement_payload_user_name() -> None:
+    m = make_measurement(user_slot=2)
+    assert measurement_payload(m, device_mac="AA", user_name="Anna")["user"] == "Anna"
+    assert measurement_payload(m, device_mac="AA")["user"] is None
 
 
 def test_measurement_payload_defaults() -> None:
@@ -217,7 +224,10 @@ def test_ha_discovery_configs_shape() -> None:
     )
     assert [topic for topic, _ in configs] == [
         f"homeassistant/sensor/aabbccddeeff/{suffix}/config"
-        for suffix in ("systolic", "diastolic", "pulse", "measured_at")
+        for suffix in ("systolic", "diastolic", "pulse", "measured_at", "user")
+    ] + [
+        f"homeassistant/binary_sensor/aabbccddeeff/{suffix}/config"
+        for suffix in ("afib", "ihb", "mam")
     ]
     by_suffix = {topic.split("/")[-2]: payload for topic, payload in configs}
     systolic = by_suffix["systolic"]
@@ -243,6 +253,20 @@ def test_ha_discovery_configs_shape() -> None:
     assert "unit_of_measurement" not in timestamp
     assert "state_class" not in timestamp
     assert by_suffix["pulse"]["unit_of_measurement"] == "bpm"
+    user = by_suffix["user"]
+    assert user["value_template"] == ("{{ value_json.user or value_json.user_slot or 'unknown' }}")
+    assert user["icon"] == "mdi:account"
+    afib = by_suffix["afib"]
+    assert afib["unique_id"] == "aabbccddeeff_afib"
+    assert afib["state_topic"] == "bp/aabbccddeeff/measurement"
+    assert afib["availability_topic"] == "bp/aabbccddeeff"
+    assert afib["value_template"] == "{{ 'ON' if value_json.afib else 'OFF' }}"
+    assert afib["payload_on"] == "ON"
+    assert afib["payload_off"] == "OFF"
+    assert afib["device_class"] == "problem"
+    assert "unit_of_measurement" not in afib
+    assert by_suffix["ihb"]["device_class"] == "problem"
+    assert "device_class" not in by_suffix["mam"]
     json.dumps([payload for _, payload in configs])  # must be serializable
 
 
@@ -255,19 +279,26 @@ async def test_publish_measurements_with_ha_discovery(fake_aiomqtt: list) -> Non
     config = replace(CONFIG, ha_discovery=True, ha_discovery_prefix="ha", retain=False)
     publisher = MqttPublisher(config)
     published = await publisher.publish_measurements(
-        "aa:bb:cc:dd:ee:ff", [make_measurement(120, 80, 70)], device_name="BP B6"
+        "aa:bb:cc:dd:ee:ff",
+        [make_measurement(120, 80, 70)],
+        device_name="BP B6",
+        user_name="Anna",
     )
     assert published == 1
     assert len(fake_aiomqtt) == 1  # discovery piggybacks on the same connection
     client = fake_aiomqtt[0]["client"]
-    discovery = [entry for entry in client.published if entry[0].startswith("ha/sensor/")]
-    assert len(discovery) == 4
+    discovery = [
+        entry
+        for entry in client.published
+        if entry[0].startswith(("ha/sensor/", "ha/binary_sensor/"))
+    ]
+    assert len(discovery) == 8
     # Discovery configs are always retained, even when measurements are not.
     assert all(retain is True for _, _, _, retain in discovery)
     assert [topic for topic, _, _, _ in discovery] == [
         f"ha/sensor/aabbccddeeff/{suffix}/config"
-        for suffix in ("systolic", "diastolic", "pulse", "measured_at")
-    ]
+        for suffix in ("systolic", "diastolic", "pulse", "measured_at", "user")
+    ] + [f"ha/binary_sensor/aabbccddeeff/{suffix}/config" for suffix in ("afib", "ihb", "mam")]
     disc_payload = json.loads(discovery[0][1])
     assert disc_payload["state_topic"] == "bp/aabbccddeeff/measurement"
     assert disc_payload["availability_topic"] == "bp/aabbccddeeff"
@@ -276,6 +307,7 @@ async def test_publish_measurements_with_ha_discovery(fake_aiomqtt: list) -> Non
     assert measurements[0][0] == "bp/aabbccddeeff/measurement"
     assert measurements[0][3] is False  # config.retain = False
     assert json.loads(measurements[0][1])["systolic"] == 120
+    assert json.loads(measurements[0][1])["user"] == "Anna"
 
 
 async def test_ha_discovery_off_by_default(fake_aiomqtt: list) -> None:
