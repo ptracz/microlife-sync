@@ -161,8 +161,9 @@ With `ha_discovery = true` in `[mqtt]`, the daemon also publishes retained
 discovery configs, and Home Assistant creates a **Microlife BP monitor** device
 automatically: Systolic and Diastolic (mmHg) and Pulse (bpm) sensors, all
 `state_class: measurement` so history and long-term statistics work out of the
-box, a Measured at timestamp sensor, a User sensor (the stored profile name
-when known, otherwise the slot number 1/2), and binary sensors for the decoded
+box, a Measured at timestamp sensor, a User sensor (the profile name when the
+monitor reports a human-readable one - the ID-like tokens it stores for unset
+names fall back to the slot number 1/2), and binary sensors for the decoded
 health flags - AFib and Irregular heartbeat (both `device_class: problem`) and
 MAM (Microlife Average Mode). Every entity reads the same JSON measurement
 topic via `value_template` (the payload's `user` field carries the resolved

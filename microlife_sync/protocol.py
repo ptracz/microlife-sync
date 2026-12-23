@@ -324,8 +324,14 @@ class UserIds:
 
 
 def _printable_name(data: bytes) -> str:
-    """Keep printable ASCII bytes of a stored name, like the reference client."""
-    return "".join(chr(b) for b in data if 0x20 <= b < 0x80).strip()
+    """Keep printable ASCII bytes of a stored name, like the reference client.
+
+    Trailing zeros and spaces are padding, not part of the name: a live B6
+    Connect pads the 20-byte fields with '0' characters and leaves unset
+    names fully zeroed.
+    """
+    text = "".join(chr(b) for b in data if 0x20 <= b < 0x80)
+    return text.strip().rstrip("0 ")
 
 
 # (slot, name offset, age offset) per stored user

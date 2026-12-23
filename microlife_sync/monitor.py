@@ -38,6 +38,19 @@ from .store import Store
 LOGGER = logging.getLogger(__name__)
 
 
+def _published_user_name(name: str | None) -> str | None:
+    """Keep human-looking profile names; hide ID-like tokens.
+
+    A live B6 Connect stores device tokens like "342916798CQ" in the name
+    fields when no human name was ever entered. Publishing those puts
+    gibberish in front of the user, so the published name stays None and
+    consumers (e.g. the HA User sensor) fall back to the slot number.
+    """
+    if name is None or any(char.isdigit() for char in name):
+        return None
+    return name
+
+
 @dataclass(frozen=True, slots=True)
 class SyncSummary:
     """What one sync cycle achieved (for CLI output and logging)."""
@@ -122,7 +135,8 @@ class SyncService:
                 device=device, scanned=1, total=self._store.count(), complete=report.complete
             )
         user_slot = user_ids.selected_slot if user_ids else None
-        user_name = self._store.user_name(user_slot) if user_slot is not None else None
+        stored_name = self._store.user_name(user_slot) if user_slot is not None else None
+        user_name = _published_user_name(stored_name)
         new = self._store.insert_measurements(
             device.address, device.name, report.measurements, user_slot=user_slot
         )

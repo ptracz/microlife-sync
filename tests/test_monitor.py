@@ -161,6 +161,20 @@ async def test_sync_once_publishes_resolved_user_name(build) -> None:
     assert store.users()[0]["name"] == "Anna"
 
 
+async def test_sync_once_hides_id_like_user_names(build) -> None:
+    # A live monitor stores device tokens in the name fields; publishing them
+    # would put gibberish into HA, so the publish carries no name and the
+    # HA User sensor falls back to the slot number.
+    m = make_measurement()
+    svc, _device, publisher, _store = build(
+        [TEST_DEVICE],
+        [result_with_report(make_report([m]), slot=1, names={1: "342916798CQ"})],
+    )
+    await svc.sync_once()
+    assert publisher.measurements[0][3] == 1
+    assert publisher.measurements[0][4] is None
+
+
 async def test_sync_once_user_ids_without_slot_stores_null(build, tmp_path: Path) -> None:
     m = make_measurement()
     # User ids were read, but no slot is selected -> the row keeps a NULL slot.

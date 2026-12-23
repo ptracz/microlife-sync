@@ -36,9 +36,9 @@ def measurement_payload(
     return {
         "device": device_name,
         "mac": device_mac,
-        "measured_at": measurement.measured_at.isoformat(sep=" ")
-        if measurement.measured_at
-        else None,
+        # Strict ISO 8601 (T separator): HA's timestamp device_class rejects
+        # space-separated states and leaves the entity at "unknown".
+        "measured_at": measurement.measured_at.isoformat() if measurement.measured_at else None,
         "user_slot": slot,
         "user": user_name,
         "systolic": measurement.systolic,
