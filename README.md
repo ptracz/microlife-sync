@@ -92,7 +92,7 @@ UTC container would shift the device clock by the local UTC offset.
 To use the prebuilt multi-arch image instead of building locally:
 
 ```bash
-docker pull ghcr.io/<owner>/microlife-sync:latest   # published on v* tags
+docker pull ghcr.io/ptracz/microlife-sync:latest   # published on v* tags
 ```
 
 ## CLI
