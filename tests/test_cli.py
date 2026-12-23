@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import ClassVar
 
@@ -13,7 +13,7 @@ import microlife_sync.cli as cli
 from microlife_sync import __version__
 from microlife_sync.config import load_config
 from microlife_sync.device import DiscoveredDevice, SyncResult
-from microlife_sync.protocol import RecordLayout
+from microlife_sync.protocol import RecordLayout, UserIds
 from microlife_sync.store import Store
 
 
@@ -210,6 +210,64 @@ def test_list_shows_rows(
     assert "symbols" in out
     assert "MAM+AFIB+IHB" in out
     assert "BP B6" in out
+
+
+# --- stats -------------------------------------------------------------------------------------
+
+
+def test_stats_empty_store(config_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert cli.main(["stats"]) == 0
+    assert "No measurements in the last 28 day(s)." in capsys.readouterr().out
+
+
+def test_stats_shows_averages_with_names(
+    config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now()
+    with Store(tmp_path / "m.db") as store:
+        store.save_users(UserIds(1, {1: "Anna"}, {1: 67}))
+        store.insert_measurements(
+            "AA:BB",
+            "BP B6",
+            [
+                make_measurement(120, 80, 70, now - timedelta(days=1), user_slot=1, raw=b"\x01"),
+                make_measurement(140, 90, 80, now - timedelta(days=2), user_slot=1, raw=b"\x02"),
+            ],
+        )
+    assert cli.main(["stats"]) == 0
+    out = capsys.readouterr().out
+    assert "Anna" in out
+    assert "130.0" in out
+    assert "85.0" in out
+    assert "75.0" in out
+
+
+def test_stats_days_and_user_filters(
+    config_path: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now()
+    with Store(tmp_path / "m.db") as store:
+        store.insert_measurements(
+            "AA:BB",
+            "BP",
+            [
+                make_measurement(120, 80, 70, now - timedelta(days=100), user_slot=1, raw=b"\x01"),
+                make_measurement(110, 70, 60, now - timedelta(days=100), user_slot=2, raw=b"\x02"),
+            ],
+        )
+    assert cli.main(["stats", "--days", "28"]) == 0
+    assert "No measurements in the last 28 day(s)." in capsys.readouterr().out
+    assert cli.main(["stats", "--days", "120", "--user", "2"]) == 0
+    out = capsys.readouterr().out
+    assert "110.0" in out
+    assert "120.0" not in out  # --user excludes the other slot
+
+
+def test_stats_parser_defaults() -> None:
+    args = cli.build_parser().parse_args(["stats"])
+    assert args.command == "stats"
+    assert args.days == 28
+    assert args.user is None
 
 
 # --- daemon -------------------------------------------------------------------------------------
